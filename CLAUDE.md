@@ -105,8 +105,8 @@ Ideas for later, not planned yet: see ROADMAP.md. Don't start on an item without
 
 1. Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in the project.
 2. Update the README if features changed (its screenshot must show no real identifiers).
-3. Archive from the app's own project, sign with Developer ID, notarize, and zip.
-4. Tag `vX.Y.Z`, create the GitHub release with notes (the in-app updater shows them) and attach the zip. Release notes (CHANGELOG entries and GitHub release notes) are for the end user: professional and concise, saying what changed for them, and never mentioning the release check, reviews, tests, test targets, AI tools, JTKit step numbers or how a problem was found (decided by Jordy on 2026-11-01).
+3. Jordy does the Developer ID signing and notarization himself, archiving from the app's own project; Claude never signs or notarizes (JTKit/CLAUDE.md, “Releasing an app”). Check the notarized app he supplies: `CFBundleShortVersionString` matches the tag, `codesign --verify --deep --strict`, `spctl -a`, `xcrun stapler validate`. Zip it with `ditto -c -k --keepParent` as `Serial-Number-Reader-X.Y.Z.zip`, unzip a copy elsewhere and check it again.
+4. After Jordy approves the notes, tag `vX.Y.Z` and create the GitHub release with the notes (the in-app updater shows them) and the zip. Release notes (CHANGELOG entries and GitHub release notes) are for the end user: professional and concise, saying what changed for them, and never mentioning the release check, reviews, tests, test targets, AI tools, JTKit step numbers or how a problem was found (decided by Jordy on 2026-11-01).
 5. Website: follow ../jordythery.be/CLAUDE.md, section “When an app is released”. Every release checks this app's card on apps.html, and its own page if it has one, against the released README and CHANGELOG, and changes them on a branch with a pull request. Jordy merges, which publishes the site.
 
 Before any of this, follow the release gate in JTKit/ROADMAP.md.
