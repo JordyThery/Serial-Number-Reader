@@ -1,14 +1,17 @@
 # Sending Restart / Enter DFU only to the device's own USB-C port
 
+Built in 1.7.0; see "Decided and built" below.
+
 Investigation of 2026-11-10. Read-only: `ioreg` and a small script that reads
 IORegistry properties. No device action, no VDM, nothing run as administrator,
 no code changed.
 
 ## The question
 
-`VDMTool` opens every `AppleHPM` service, asks each one whether something is
-connected (register 0x3f), and refuses (exit 4) when more than one port says
-yes. A charger on a second port is enough to block Restart and Enter DFU. Can we
+In 1.6.0, `VDMTool` opened every `AppleHPM` service, asked each one whether
+something was connected (register 0x3f), and refused (exit 4) when more than
+one port said yes. A charger on a second port was enough to block Restart and
+Enter DFU. Can we
 find which `AppleHPM` port the selected device is on and send the command there
 only?
 
@@ -113,7 +116,7 @@ AppleUSB30XHCIARMPort usb-drd2-port-ss    UsbIOPort = …/hpm2@8/…/Port-USB-C@
 | Through a USB hub | Not tested, but it **must be refused** anyway: a VDM goes over the CC line of the Mac's own port, so it reaches whatever is plugged directly into that port (the hub), never a device behind it. The walk would still find the hub's port, so the check needs an extra rule: the device's direct parent must be the root port. |
 | Through a Thunderbolt / USB4 dock | Not tested. USB then runs through the dock's own controller over a PCIe tunnel, so the chain is expected to have no `UsbIOPort`. That means refused, which is correct for the same reason as a hub. |
 | Lightning device on a USB-C to Lightning cable | Maps to a port (USB 2 root port), but Lightning can't take VDMs. The app offers the buttons (it can't tell the connector from USB), and the button help says a USB-C device is needed; the device simply doesn't answer. |
-| A device the app can't see (a locked iPhone before first unlock, a booted Mac on a cable) | No USB entry, so no target. That's the point: such a device on another port is never reached, where today it only counts towards the refusal. |
+| A device the app can't see (a locked iPhone before first unlock, a booted Mac on a cable) | No USB entry, so no target. That's the point: such a device on another port is never reached, where today it only counts toward the refusal. |
 | Intel Mac | Not tested; no Intel Mac available. **Correction:** the app runs on macOS 14 and later (the 27.0 in the project file is only the project default; the app target is 14.0), and the released app is universal (Intel and Apple silicon), so an Intel Mac on macOS 14, 15 or 26 does run it. See "Intel Macs" below. |
 | Other Apple Silicon models (Mac mini, Mac Studio, iMac, front ports, MacBook Air) | Not tested. The refusal rules cover a model where the property is missing. Worth one `ioreg` reading on each model Jordy has. |
 
@@ -135,7 +138,7 @@ From 1.7.0 Restart and Enter DFU are unavailable on an Intel Mac: the app
 checks for Apple silicon (`hw.optional.arm64`, also true under Rosetta) before
 anything else and dims the buttons with the reason ("Restart and Enter DFU
 work only on a Mac with Apple silicon"); the root helper refuses on its own
-too (exit 5), also in the form without a device.
+too (exit 5).
 
 ## Proposal
 
@@ -176,7 +179,7 @@ refused, never redirected.
    - *Strict:* refuse.
    - *Fallback:* when the chain can't be followed, fall back to today's rule
      (send only if exactly one port reports a connection). This keeps today's
-     behaviour on a Mac where the property is missing. It's still safe, because
+     behavior on a Mac where the property is missing. It's still safe, because
      that rule is what ships now.
 9. **UI.** The app can run steps 2–5 itself without root (they're read-only)
    before asking for the administrator password. A device that can't be
@@ -190,10 +193,10 @@ refused, never redirected.
     active, no AppleHPM ancestor, and a mismatched `usb-c-port-number`. The real
     send stays a manual hardware check, as now.
 
-The rules in CLAUDE.md that this would change, once Jordy decides: the root
-side accepting only `--vdm reboot|dfu`, VDMTool refusing when more than one
-port reports a connection, and the UI offering the actions only while one
-device is attached.
+The rules in CLAUDE.md that this changed in 1.7.0 (see "Decided and built"):
+the root side accepting only `--vdm reboot|dfu`, VDMTool refusing when more
+than one port reports a connection, and the UI offering the actions only while
+one device is attached.
 
 ## Confirmed on hardware (Jordy, 2026-11-11)
 
