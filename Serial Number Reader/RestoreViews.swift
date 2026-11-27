@@ -190,7 +190,8 @@ struct RestoreSheet: View {
         // A refused start keeps the sheet open and says why.
         if restore.start(.restore(ipsw: source == .ipsw ? ipswURL : nil),
                          ecid: ecid, deviceName: device.modelDisplayName, serialNumber: device.serialNumber,
-                         isMac: device.modelInfo?.isMac == true) != nil {
+                         isMac: device.modelInfo?.isMac == true,
+                         mayBeMac: DeviceReturnExpectation.mayBeMac(device)) != nil {
             dismiss()
         } else {
             refusal = restore.refusal ?? "The restore couldn’t start."

@@ -105,9 +105,11 @@ final class RestoreController {
     /// - Parameters:
     ///   - serialNumber: named in the activity log, when known.
     ///   - isMac: a Mac, whose return after a Restore can't be seen on USB.
+    ///   - mayBeMac: a device whose model isn't known, in Recovery or DFU: it
+    ///     may be a Mac, so not seeing it after a Restore isn't a failure.
     @discardableResult
     func start(_ operation: Configurator.Operation, ecid: String, deviceName: String,
-               serialNumber: String? = nil, isMac: Bool = false) -> Task<Void, Never>? {
+               serialNumber: String? = nil, isMac: Bool = false, mayBeMac: Bool = false) -> Task<Void, Never>? {
         guard !isRunning else {
             refusal = "Another restore or revive is still running. Wait until it finishes, then try again."
             return nil
@@ -143,7 +145,10 @@ final class RestoreController {
         append("Started \(kind == .restore ? "restore" : "revive") of \(deviceName)"
                + (ipswName.map { " with \($0)" } ?? ""))
         let named = serialNumber.map { "\(deviceName) (\($0))" } ?? deviceName
-        let devices = [serialNumber, ecid].compactMap { $0 }
+        // The ECID in both spellings: cfgutil's (`0x…`) and 16 hex digits.
+        let devices = [serialNumber, ecid, Configurator.normalizedECID(ecid)]
+            .compactMap { $0 }
+            .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         let verb = kind == .restore ? "restore" : "revive"
         activityLog?.recordAction("Started to \(verb) \(named) with Apple Configurator",
                                   note: note(kind == .restore ? "Firmware: \(ipswName ?? "the latest signed version")." : nil),
@@ -152,7 +157,7 @@ final class RestoreController {
         let startDate = Date.now
         // After a Restore, success only once the same device has started up
         // (not after a Revive: a device with a passcode stays off USB until unlocked).
-        let expectation: DeviceReturnExpectation? = kind == .restore && !isMac ? .restore(ecid: ecid) : nil
+        let expectation: DeviceReturnExpectation? = kind == .restore && !isMac ? .restore(ecid: ecid, mayBeMac: mayBeMac) : nil
         func elapsed() -> TimeInterval {
             let duration = started.duration(to: .now)
             return Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
@@ -177,7 +182,9 @@ final class RestoreController {
                     switch await returnWatch.wait(for: expectation, since: startDate) {
                     case .back: break
                     case .backUnconfirmed(let text): confirmation = text
-                    case .notBack(let message): throw Configurator.Failure(message: message)
+                    case .notBack(let message):
+                        guard expectation.mayStayHidden else { throw Configurator.Failure(message: message) }
+                        confirmation = message
                     case .stopped: throw CancellationError()
                     }
                 }

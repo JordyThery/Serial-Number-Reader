@@ -54,7 +54,7 @@ nonisolated enum DeviceReturnResult: Equatable, Sendable {
 }
 
 /// Watches the device list until the expected device is back, the time is
-/// up, or the task is cancelled (Stop Waiting).
+/// up, or the task is canceled (Stop Waiting).
 @MainActor
 struct DeviceReturnWatch {
     /// The rows as the sidebar lists them (the monitor's, or demo mode's).
@@ -118,7 +118,7 @@ extension DeviceReturnExpectation {
     /// whose model isn't known): not coming back is then not a failure.
     nonisolated static func restart(of device: USBDevice, timeout: Duration = .seconds(120)) -> Self {
         // In Recovery or DFU without a known model it may be a Mac, which starts up out of sight.
-        let mayBeMac = device.modelInfo == nil && device.mode != .normal
+        let mayBeMac = mayBeMac(device)
         var modes: Set<DeviceMode> = switch device.mode {
         case .recovery: [.recovery]
         case .dfu: [.normal, .recovery]
@@ -140,9 +140,20 @@ extension DeviceReturnExpectation {
     }
 
     /// After a Restore: the device started up (not the restore OS on its way).
-    nonisolated static func restore(ecid: String, timeout: Duration = .seconds(120)) -> Self {
+    /// `mayBeMac`: a device in Recovery or DFU whose model isn't known, which
+    /// may be a Mac that starts up out of sight; not coming back is then
+    /// "not confirmed", never a failure.
+    nonisolated static func restore(ecid: String, mayBeMac: Bool = false, timeout: Duration = .seconds(120)) -> Self {
         Self(ecid: Configurator.normalizedECID(ecid), previousID: nil, modes: [.normal], timeout: timeout,
-             notBackMessage: "Apple Configurator finished, but the device hasn’t appeared on USB in normal mode within \(words(timeout)). Check the device: it may still be starting up, or be stuck in Recovery mode.")
+             notBackMessage: mayBeMac
+                ? "Apple Configurator finished, but the device hasn’t appeared on USB in normal mode. A Mac that starts up doesn’t appear on USB, so the app can’t confirm it came back. Check the device itself."
+                : "Apple Configurator finished, but the device hasn’t appeared on USB in normal mode within \(words(timeout)). Check the device: it may still be starting up, or be stuck in Recovery mode.",
+             mayStayHidden: mayBeMac)
+    }
+
+    /// In Recovery or DFU without a known model: it may be a Mac.
+    nonisolated static func mayBeMac(_ device: USBDevice) -> Bool {
+        device.modelInfo == nil && device.mode != .normal
     }
 
     /// The same expectation for the short watch after a missed reply.
