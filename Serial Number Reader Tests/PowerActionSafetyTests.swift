@@ -35,7 +35,7 @@ struct PowerActionSafetyTests {
 
     // MARK: The administrator prompt
 
-    @Test("osascript's answer: done, cancelled at the prompt (nothing recorded), or the helper's message")
+    @Test("osascript's answer: done, canceled at the prompt (nothing recorded), or the helper's message")
     func promptResults() {
         typealias Run = DeviceActionController
         #expect(Run.runResult(status: 0, errorText: "") == .success)

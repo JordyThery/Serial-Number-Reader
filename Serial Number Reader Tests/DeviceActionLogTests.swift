@@ -50,7 +50,7 @@ struct DeviceActionLogTests {
         #expect(actions.trustRequiredDeviceID == 9)
     }
 
-    @Test("A cancelled administrator prompt records nothing")
+    @Test("A canceled administrator prompt records nothing")
     func cancelled() async {
         let log = ActivityLog()
         let actions = DeviceActionController(activityLog: log)
