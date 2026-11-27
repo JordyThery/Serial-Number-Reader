@@ -27,11 +27,29 @@ struct Fixes172Tests {
         #expect(!only.text.contains("Home"))
         #expect(only.page == Steps.iPhonePage)
         #expect(only.page.absoluteString == "https://support.apple.com/118106")
+        #expect(only.pageTitle == "If you can’t update or restore your iPhone or iPod touch")
+    }
+
+    @Test("iPhone 7 gets Top (or Side) and Volume Down held together; iPhone 6s and earlier Home and Top (or Side)")
+    func olderIPhoneSteps() throws {
+        for identifier in ["iPhone9,1", "iPhone9,4", "iPod9,1"] {
+            let steps = try #require(Steps.steps(forModelIdentifier: identifier).first)
+            #expect(steps.text.hasPrefix("iPhone 7, iPhone 7 Plus or iPod touch (7th generation):"), "\(identifier)")
+            #expect(steps.text.contains("Volume Down button at the same time"))
+            #expect(!steps.text.contains("Volume Up"))
+            #expect(steps.page == Steps.iPhonePage)
+        }
+        for identifier in ["iPhone8,1", "iPhone8,4", "iPhone7,2", "iPod7,1"] {
+            let steps = try #require(Steps.steps(forModelIdentifier: identifier).first)
+            #expect(steps.text.hasPrefix("iPhone 6s or earlier"), "\(identifier)")
+            #expect(steps.text.contains("Home button and the Top (or Side) button"))
+            #expect(steps.page == Steps.iPhonePage)
+        }
     }
 
     @Test("iPads with a Home button get Home and Top; without, the volume buttons; both with Apple's iPad page")
     func iPadSteps() throws {
-        for identifier in ["iPad5,1", "iPad6,11", "iPad7,5", "iPad11,1", "iPad12,1"] {
+        for identifier in ["iPad2,1", "iPad4,1", "iPad5,1", "iPad6,11", "iPad7,5", "iPad11,1", "iPad12,1"] {
             let steps = try #require(Steps.steps(forModelIdentifier: identifier).first)
             #expect(steps.text.hasPrefix("iPad with a Home button:"), "\(identifier)")
             #expect(steps.text.contains("keep holding the Home button"))
@@ -52,13 +70,14 @@ struct Fixes172Tests {
         #expect(Steps.steps(forModelIdentifier: "iMac24,1").isEmpty)
     }
 
-    @Test("An unknown model gets the iPhone 8 or later steps and both iPad sets, each with its page; no Home-button iPhone")
+    @Test("An unknown model gets every iPhone set and both iPad sets, with one link per Apple page")
     func genericSteps() {
         for identifier in [nil, "Watch7,1"] as [String?] {
             let steps = Steps.steps(forModelIdentifier: identifier)
             #expect(steps.map(\.page) == [Steps.iPhonePage, Steps.iPadPage])
             #expect(steps[0].text.hasPrefix("iPhone 8 or later:"))
-            #expect(!steps[0].text.contains("Home"))
+            #expect(steps[0].text.contains("iPhone 7, iPhone 7 Plus"))
+            #expect(steps[0].text.contains("iPhone 6s or earlier"))
             #expect(steps[1].text.contains("iPad without a Home button:"))
             #expect(steps[1].text.contains("iPad with a Home button:"))
             #expect(steps.allSatisfy { !$0.pageTitle.isEmpty })

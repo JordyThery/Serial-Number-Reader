@@ -391,6 +391,17 @@ struct DeviceReturnTests {
         #expect(restore.job?.state == .succeeded)
         #expect(restore.job?.note == DeviceReturnExpectation.restore(ecid: Self.ecid, mayBeMac: true).notBackMessage)
         #expect(log.entries.last?.isFailure == false)
+        #expect(log.entries.last?.isWarning == true)
+
+        // Back on USB with the same ECID, but still in Recovery mode: the restore didn't work.
+        list.devices = [Self.recovery(id: 15, ecid: Self.ecid)]
+        let stuck = try #require(restore.start(.restore(ipsw: nil), ecid: Configurator.cfgutilECID(Self.ecid),
+                                               deviceName: "Unknown", mayBeMac: true, masked: ["Placeholder’s Mac"]))
+        await stuck.value
+        #expect(restore.job?.state == .failed(RestoreController.stillInDeviceMode(.recovery)))
+        #expect(log.entries.last?.isFailure == true)
+        #expect(log.entries.last?.identifiers.contains { $0.value == "Placeholder’s Mac" } == true)
+        list.devices = []
 
         // A known iPhone that doesn't come back still fails.
         let iPhone = try #require(restore.start(.restore(ipsw: nil), ecid: Configurator.cfgutilECID(Self.otherECID),
