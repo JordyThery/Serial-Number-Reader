@@ -83,14 +83,22 @@ struct HPMPort {
 
     ~HPMPort() {
         if (plugin) {
-            // Restore the port only if it was put into debug mode; ignore
-            // errors on teardown (an exception may not leave a destructor:
-            // it would end the helper through std::terminate).
+            // Restore the port only if it was put into debug mode. An error
+            // here doesn't change the result (an exception may not leave a
+            // destructor: it would end the helper through std::terminate);
+            // it's only written to standard error. After a Restart the device
+            // may already have dropped off the port, so a failed reset is
+            // expected then and must not turn a sent command into a failure.
+            // A port that was in debug mode before the helper started is put
+            // back too, as upstream macvdmtool does.
             if (inDebugMode) {
+                bool reset = false;
                 try {
-                    command(0, 'DBMa', std::string("\x00", 1));
+                    reset = command(0, 'DBMa', std::string("\x00", 1)) == 0;
                 } catch (...) {
                 }
+                if (!reset)
+                    fprintf(stderr, "The USB-C port couldn’t be taken out of debug mode; unplug and reconnect the device if the port misbehaves.\n");
             }
             IODestroyPlugInInterface(plugin);
         }
