@@ -6,20 +6,21 @@
 
 - **The button steps for Recovery mode are correct for every iPhone:** iPhone
   8, iPhone 8 Plus and iPhone SE (2nd and 3rd generation) now get the Volume
-  Up, Volume Down, Side button steps, as on Apple’s page. The steps for iPads
-  with a Home button follow Apple’s page too, and each set of steps links
-  Apple’s page. A Mac in DFU mode no longer shows steps that lead to macOS
+  Up, Volume Down, Side button steps, as on Apple’s page, and iPhone 7 and
+  iPhone 6s or earlier get their own steps. The steps for iPads with a Home
+  button follow Apple’s page too, and each set of steps links Apple’s page. A Mac in DFU mode no longer shows steps that lead to macOS
   Recovery; the DFU tips for a Mac stay.
 - The app no longer quits when a device is unplugged or restarts at the
   moment the app is reading it.
 - Restoring a Mac whose model the app doesn’t know yet no longer ends as
   failed when the Mac starts up out of sight; the app says it can’t confirm
-  the Mac came back.
+  the Mac came back. A device that is still in Recovery or DFU mode after
+  the restore is reported as failed.
 - When Restart or Enter DFU fails, the message is the app’s own sentence,
   without technical codes around it.
 - “Export for Bug Report…” also masks a device’s ECID in both of the ways
-  Apple Configurator writes it and, for Remove Trust and the other USB
-  actions, the device’s own name.
+  Apple Configurator writes it, and the device’s own name, for USB actions,
+  Restore and Revive.
 - A result in the bar above the device details that you dismiss while the
   pointer rests on it no longer keeps a check running in the background.
 - Several devices plugged in at once no longer slow down lookups and
