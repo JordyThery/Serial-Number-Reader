@@ -22,3 +22,7 @@ DerivedData/
 *.cer
 *.mobileprovision
 *.provisionprofile
+
+# Release zips and test results
+Serial-Number-Reader-*.zip
+*.xcresult
