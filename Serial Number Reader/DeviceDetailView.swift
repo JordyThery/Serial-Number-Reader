@@ -10,13 +10,18 @@ private struct AppleBusinessLookupKey: Hashable {
     let generation: Int
 }
 
+/// Restarts the port check when the row is selected or marked disconnected.
+private struct PortCheckKey: Hashable {
+    let deviceID: UInt64
+    let isConnected: Bool
+}
+
 struct DeviceDetailView: View {
     let device: USBDevice
     let jamf: JamfStore
     let appleBusiness: AppleBusinessStore
-    /// Shared app-wide so only one action runs at a time (the VDM path
-    /// targets a port, not a specific device) and errors survive selection
-    /// changes.
+    /// Shared app-wide so only one action runs at a time and errors survive
+    /// selection changes.
     let actions: DeviceActionController
     /// Shared app-wide: one Restore or Revive at a time.
     let restore: RestoreController
@@ -44,7 +49,7 @@ struct DeviceDetailView: View {
 
             identifierSection
 
-            if device.mode == .dfu {
+            if showsDFUSection {
                 dfuSection
             }
 
@@ -77,9 +82,11 @@ struct DeviceDetailView: View {
         // Which USB-C port the device is on, read again every few seconds:
         // a port that reported no connection a moment ago may now (the
         // check runs again before the password, and again as root).
-        .task(id: device.id) {
+        // Restarted when the row is marked disconnected, so a gone device isn't asked.
+        .task(id: PortCheckKey(deviceID: device.id, isConnected: device.isConnected)) {
             while !Task.isCancelled {
                 portRefusal = device.isConnected ? actions.portRefusal(for: device) : nil
+                guard device.isConnected else { return }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -281,11 +288,27 @@ struct DeviceDetailView: View {
             Text("Unlock the device, tap Trust and enter its passcode, then click Enter Recovery again. Or enter Recovery mode with the buttons:")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-            Text(RecoveryModeInstructions.instructions(forModelIdentifier: device.modelInfo?.identifier))
-                .font(.callout)
-                .textSelection(.enabled)
+            recoverySteps
         }
         .padding(.vertical, 4)
+    }
+
+    /// The button steps for this model, each with the Apple page it follows.
+    private var recoverySteps: some View {
+        ForEach(recoveryModeSteps, id: \.text) { steps in
+            VStack(alignment: .leading, spacing: 4) {
+                Text(steps.text)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                Link(steps.pageTitle, destination: steps.page)
+                    .font(.callout)
+            }
+        }
+    }
+
+    /// Empty for a Mac: only the Mac DFU tips apply to it.
+    private var recoveryModeSteps: [RecoveryModeInstructions.Steps] {
+        RecoveryModeInstructions.steps(forModelIdentifier: device.modelInfo?.identifier)
     }
 
     /// For a Mac: from Apple's "How to revive or restore Mac firmware"
@@ -385,7 +408,7 @@ struct DeviceDetailView: View {
     // MARK: DFU help
 
     private var dfuSection: some View {
-        Section("Exit DFU → Enter Recovery Mode") {
+        Section(recoveryModeSteps.isEmpty ? "DFU Mode" : "Exit DFU → Enter Recovery Mode") {
             if device.isOpaqueDFU {
                 if device.configurator != nil {
                     Text("Identified through Apple Configurator. Its serial number isn’t available over USB in DFU mode — it comes from Jamf when the device is enrolled, or appears in Recovery mode.")
@@ -399,13 +422,19 @@ struct DeviceDetailView: View {
                         .font(.callout)
                 }
             }
-            Text("The serial number is readable in Recovery mode. Follow these steps; the device will reappear here automatically.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Text(RecoveryModeInstructions.instructions(forModelIdentifier: device.modelInfo?.identifier))
-                .font(.callout)
-                .textSelection(.enabled)
+            if !recoveryModeSteps.isEmpty {
+                Text("The serial number is readable in Recovery mode. Follow these steps; the device will reappear here automatically.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                recoverySteps
+            }
         }
+    }
+
+    /// A Mac in DFU gets no button steps, so its section only has the
+    /// Configurator note, if any.
+    private var showsDFUSection: Bool {
+        device.mode == .dfu && (!recoveryModeSteps.isEmpty || device.isOpaqueDFU)
     }
 
     // MARK: Descriptor

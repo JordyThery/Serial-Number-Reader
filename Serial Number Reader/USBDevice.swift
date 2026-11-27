@@ -167,79 +167,77 @@ nonisolated struct USBDevice: Identifiable, Equatable, Sendable {
 }
 
 /// Model-specific button steps to put a device into Recovery mode (where the
-/// serial number becomes readable), from DFU or from a booted state.
+/// serial number becomes readable), from DFU or from a booted state. Each set
+/// follows Apple's own page and links it (tips say only what a public Apple
+/// page supports): "If you can't update or restore your iPhone or iPod touch"
+/// (support.apple.com/118106) and "If you can't update or restore your iPad"
+/// (support.apple.com/108925). A Mac gets none: its Recovery steps lead to
+/// macOS Recovery, where it doesn't appear on USB; only the Mac DFU tips stay.
 nonisolated enum RecoveryModeInstructions {
 
-    private static let homeButtoniPhones: Set<String> = [
-        "iPhone10,1", "iPhone10,4",   // iPhone 8
-        "iPhone10,2", "iPhone10,5",   // iPhone 8 Plus
-        "iPhone12,8",                 // iPhone SE (2nd gen)
-        "iPhone14,6",                 // iPhone SE (3rd gen)
-    ]
+    /// One set of steps and the Apple page it follows.
+    struct Steps: Equatable {
+        let text: String
+        let pageTitle: String
+        let page: URL
+    }
 
-    /// iPad families with a Home button (2017 iPad, iPad 6th–9th gen, Air 3, mini 5).
-    private static let homeButtoniPadMajors: Set<Int> = [6, 7, 11, 12]
+    static let iPhonePage = URL(string: "https://support.apple.com/118106")!
+    static let iPadPage = URL(string: "https://support.apple.com/108925")!
 
-    static func instructions(forModelIdentifier identifier: String?) -> String {
-        guard let identifier else { return genericInstructions }
+    /// iPad families with a Home button (iPad Air 2 and mini 4, iPad Pro 2015–2017,
+    /// iPad 5th–9th gen, Air 3, mini 5).
+    private static let homeButtoniPadMajors: Set<Int> = [5, 6, 7, 11, 12]
+
+    /// The steps for this model; empty for a Mac. Every iPhone in the model
+    /// list is an iPhone 8 or later (the SE 2nd and 3rd generation included),
+    /// so all get the same steps.
+    static func steps(forModelIdentifier identifier: String?) -> [Steps] {
+        guard let identifier else { return genericSteps }
 
         if identifier.hasPrefix("iPhone") {
-            if homeButtoniPhones.contains(identifier) {
-                return """
-                Home-button iPhone:
-                1. Press and hold the Home button and the Side (or Top) button together.
-                2. Keep holding past the black screen and the Apple logo.
-                3. Release when the Recovery screen (cable pointing at a computer) appears.
-                """
-            }
-            return """
-            Face ID iPhone:
-            1. Press and quickly release Volume Up.
-            2. Press and quickly release Volume Down.
-            3. Press and hold the Side button; keep holding past the Apple logo.
-            4. Release when the Recovery screen (cable pointing at a computer) appears.
-            """
+            return [iPhoneSteps]
         }
 
         if identifier.hasPrefix("iPad") {
             let major = Int(identifier.dropFirst("iPad".count).prefix(while: \.isNumber)) ?? 0
-            if homeButtoniPadMajors.contains(major) {
-                return """
-                Home-button iPad:
-                1. Press and hold the Home button and the Top button together.
-                2. Keep holding past the Apple logo.
-                3. Release when the Recovery screen appears.
-                """
-            }
-            return """
-            iPad with Face ID or a Touch ID top button:
-            1. Press and quickly release the Volume button nearest the Top button.
-            2. Press and quickly release the Volume button farthest from the Top button.
-            3. Press and hold the Top button; keep holding past the Apple logo.
-            4. Release when the Recovery screen appears.
-            """
+            return [Steps(text: homeButtoniPadMajors.contains(major) ? iPadWithHomeButton : iPadWithoutHomeButton,
+                          pageTitle: iPadPageTitle, page: iPadPage)]
         }
 
         if ModelInfo(identifier: identifier, marketingName: nil).isMac {
-            return """
-            Apple Silicon Mac:
-            1. Press and hold the power button for about 10 seconds to shut it down.
-            2. Press and hold the power button again until "Loading startup options" appears,
-               then use macOS Recovery — or use Apple Configurator on another Mac to revive.
-            """
+            return []
         }
 
-        return genericInstructions
+        return genericSteps
     }
 
-    private static let genericInstructions = """
-    iPhone or iPad without a Home button:
-    1. Press and quickly release Volume Up.
-    2. Press and quickly release Volume Down.
-    3. Press and hold the Side button (iPhone) or Top button (iPad); keep holding past the Apple logo.
-    4. Release when the Recovery screen appears.
+    private static let iPhonePageTitle = "If you can’t update or restore your iPhone"
+    private static let iPadPageTitle = "If you can’t update or restore your iPad"
 
-    iPhone or iPad with a Home button: press and hold the Home button and the Side/Top button \
-    together until the Recovery screen appears.
-    """
+    private static let iPhoneSteps = Steps(text: """
+        iPhone 8 or later:
+        1. Press and quickly release the Volume Up button.
+        2. Press and quickly release the Volume Down button.
+        3. Press and hold the Side button until you see the “Connect to computer” screen.
+        """, pageTitle: iPhonePageTitle, page: iPhonePage)
+
+    private static let iPadWithoutHomeButton = """
+        iPad without a Home button:
+        1. Press and quickly release the volume button closest to the Top button.
+        2. Press and quickly release the volume button farthest from the Top button.
+        3. Press and hold the Top button until you see the Recovery mode screen.
+        """
+
+    private static let iPadWithHomeButton = """
+        iPad with a Home button:
+        1. Press and hold the Home button and the Top button at the same time.
+        2. When the iPad turns off, release the Top button, but keep holding the Home button until you see the Recovery mode screen.
+        """
+
+    /// A model that isn't in the list: most likely a newer iPhone or iPad.
+    private static let genericSteps = [
+        iPhoneSteps,
+        Steps(text: iPadWithoutHomeButton + "\n\n" + iPadWithHomeButton, pageTitle: iPadPageTitle, page: iPadPage),
+    ]
 }
