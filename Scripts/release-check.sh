@@ -1,13 +1,13 @@
 #!/bin/zsh
-# Serial Number Reader's release check. Claude runs it
-# unattended with nohup; the report lands in
+# Serial Number Reader's release check. Claude asks Jordy first; once he
+# says go, it runs unattended with nohup; the report lands in
 # ~/Library/Application Support/JTKit Release Check/runs/.
 #   Scripts/release-check.sh [--local-jtkit] [--tenants] [--include-production] [--stop-before-live]
 #   Scripts/release-check.sh --local-jtkit --fault break-build|fail-live-step|interrupt-live|usb-attempt
 # Tenants are roles on the local allow-list (never named here): jamfpro-readonly
 # (Jamf Pro over the Platform API) and jamfschool-readonly, read only;
-# jamf-test-a over the Platform API (one JTKTEST mobile device record, removed
-# afterwards); jamfpro-production, read only, only with --include-production.
+# jamf-test-a over the Platform API (one JTKTEST mobile device record and one
+# JTKTEST computer record, both removed afterwards); jamfpro-production, read only, only with --include-production.
 # Live UI tests drive the real app without a USB device: Test Connection in
 # Settings › Connections on jamfpro-readonly, jamfschool-readonly and jamf-test-a.
 # No USB action ever runs: under tests the app refuses them all, and any
