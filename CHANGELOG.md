@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.7.2 — 2026-11-27
+
+### Fixed
+
+- **The button steps for Recovery mode are correct for every iPhone:** iPhone
+  8, iPhone 8 Plus and iPhone SE (2nd and 3rd generation) now get the Volume
+  Up, Volume Down, Side button steps, as on Apple’s page. The steps for iPads
+  with a Home button follow Apple’s page too, and each set of steps links
+  Apple’s page. A Mac in DFU mode no longer shows steps that lead to macOS
+  Recovery; the DFU tips for a Mac stay.
+- The app no longer quits when a device is unplugged or restarts at the
+  moment the app is reading it.
+- Restoring a Mac whose model the app doesn’t know yet no longer ends as
+  failed when the Mac starts up out of sight; the app says it can’t confirm
+  the Mac came back.
+- When Restart or Enter DFU fails, the message is the app’s own sentence,
+  without technical codes around it.
+- “Export for Bug Report…” also masks a device’s ECID in both of the ways
+  Apple Configurator writes it and, for Remove Trust and the other USB
+  actions, the device’s own name.
+- A result in the bar above the device details that you dismiss while the
+  pointer rests on it no longer keeps a check running in the background.
+- Several devices plugged in at once no longer slow down lookups and
+  restores while the app reads them.
+
 ## 1.7.1 — 2026-11-11
 
 ### Fixed
@@ -26,8 +51,9 @@
   and has a Stop Waiting button; other devices can be used meanwhile. A
   device that came back is shown for a few seconds; a result that needs your
   attention stays until you dismiss it. A restarted iPhone or iPad that stays
-  locked shows “Sent; unlock the device to see it again” instead of an error. When a device doesn’t confirm Restart or
-  Enter DFU, the app watches for it for 30 seconds before reporting a problem.
+  locked shows “Sent; unlock the device to see it again” instead of an
+  error. When a device doesn’t confirm Restart or Enter DFU, the app watches
+  for it for 30 seconds before reporting a problem.
 - **Mac DFU tips:** for a Mac in Recovery, the Actions section explains that DFU mode
   works through the Mac’s DFU port, with a link to Apple’s page that shows
   where it is, and to click Allow when your Mac asks to allow the accessory
