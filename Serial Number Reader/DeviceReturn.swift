@@ -71,6 +71,12 @@ struct DeviceReturnWatch {
     /// passing through a restore, not one that has started up.
     nonisolated static let restoreOSProductID = 0x12AC
 
+    /// The mode of a connected device with this ECID, when it's one of `modes`.
+    func deviceMode(ofECID ecid: String, among modes: Set<DeviceMode>) -> DeviceMode? {
+        guard let wanted = Configurator.normalizedECID(ecid) else { return nil }
+        return devices().first { $0.isConnected && $0.normalizedECID == wanted && modes.contains($0.mode) }?.mode
+    }
+
     func wait(for expectation: DeviceReturnExpectation, since start: Date) async -> DeviceReturnResult {
         let timeout = min(expectation.timeout, maximumWait ?? expectation.timeout)
         let polls = max(1, Int(timeout / interval))
