@@ -13,9 +13,11 @@ import Testing
 //   memory only, and the app's own lookup must find it. Reports mask it.
 // - jamfpro-production: the same, only with --include-production.
 // - jamf-test-a (Platform API): the test code creates one JTKTEST mobile
-//   device record with a made-up serial (not enrolled, not managed: nothing
-//   reaches a device); the app looks it up and changes its asset tag with its
-//   own Save; the test code reads it back; cleanup deletes the record.
+//   device record and one JTKTEST computer record, each with a made-up serial
+//   (not enrolled, not managed: nothing reaches a device); the app looks the
+//   mobile device up and changes its asset tag with its own Save, and the
+//   test code reads it back; the app's lookup must find the computer record
+//   as a computer; cleanup deletes both.
 // Every request goes through JTKitLiveCheck's guarded network. Throughout,
 // the checks also prove that the app made no request to a saved connection
 // and no USB attempt (`UnderTest`).

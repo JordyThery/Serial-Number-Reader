@@ -276,13 +276,22 @@ nonisolated enum Usbmux {
 
     // MARK: - Socket plumbing
 
-    private static func openSocket() throws -> Int32 {
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw Failure.socketError(String(cString: strerror(errno))) }
-
+    /// Five-second timeouts, and no SIGPIPE: a write after usbmuxd closed
+    /// the tunnel (the device detached) fails with EPIPE instead of raising
+    /// SIGPIPE, which would end the app (also during a Restore of another
+    /// device).
+    static func configureSocket(_ fd: Int32) {
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var noSigPipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    private static func openSocket() throws -> Int32 {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw Failure.socketError(String(cString: strerror(errno))) }
+        configureSocket(fd)
 
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)

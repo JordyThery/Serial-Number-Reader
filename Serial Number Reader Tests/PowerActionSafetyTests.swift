@@ -35,12 +35,14 @@ struct PowerActionSafetyTests {
 
     // MARK: The administrator prompt
 
-    @Test("osascript's answer: done, cancelled at the prompt (nothing recorded), or the helper's message")
+    @Test("osascript's answer: done, canceled at the prompt (nothing recorded), or the helper's message")
     func promptResults() {
         typealias Run = DeviceActionController
         #expect(Run.runResult(status: 0, errorText: "") == .success)
         #expect(Run.runResult(status: 1, errorText: "execution error: User canceled. (-128)") == .cancelled)
-        #expect(Run.runResult(status: 1, errorText: "-128") == .cancelled)
+        #expect(Run.runResult(status: 1, errorText: "0:42: execution error: User canceled. (-128)") == .cancelled)
+        // Only osascript's own code counts, not "-128" inside the helper's message.
+        #expect(Run.runResult(status: 1, errorText: "Port RID -128: failed") == .failure("Port RID -128: failed"))
         let refusal = USBCPort.Refusal.throughHub.message
         #expect(Run.runResult(status: 1, errorText: refusal) == .failure(refusal))
         #expect(Run.runResult(status: 3, errorText: "") == .failure("The command failed (exit 3)."))

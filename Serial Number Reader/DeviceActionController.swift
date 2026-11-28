@@ -6,7 +6,7 @@ import os
 ///
 /// - **Restart / Enter DFU** — USB-PD vendor-defined messages via the private
 ///   AppleHPM port-controller interface. Requires root, so the app re-launches
-///   its own executable with `--vdm <action>` through an administrator prompt,
+///   its own executable with `--vdm <action> --entry <hex>` through an administrator prompt,
 ///   after checking that the executable on disk is the signed app that runs.
 ///   The command goes to the selected device's own USB-C port (`USBCPort`):
 ///   the app checks the chain before the prompt and the root helper checks
@@ -21,13 +21,12 @@ import os
 /// - **Remove Trust** — removes this Mac's pairing with a booted device
 ///   through Apple Configurator.
 ///
-/// A single instance is shared app-wide so only one action runs at a time —
-/// the VDM path operates on ports, not on a specific selected device — and
-/// none while a Restore or Revive runs (`restore`).
+/// A single instance is shared app-wide so only one action runs at a time,
+/// and none while a Restore or Revive runs (`restore`).
 ///
 /// Each action that ran writes an "Action" entry to the activity log, done or
 /// failed, with the device's serial number, UDID and ECID for the masked
-/// export. A cancelled administrator prompt writes nothing: nothing happened.
+/// export. A canceled administrator prompt writes nothing: nothing happened.
 ///
 /// In demo mode every action goes to `DemoUSB`'s pretend iPhone and is
 /// simulated; nothing goes to the hardware, also for a real device (tested).
@@ -86,12 +85,17 @@ final class DeviceActionController {
     struct Target: Equatable, Sendable {
         /// e.g. "iPad Air (PLACEHOLDR01)".
         let name: String
-        /// Serial number, UDID and ECID, masked in the bug-report export.
+        /// Serial number, UDID and ECID: which device it is.
         let identifiers: [String]
+        /// Masked in the bug-report export: the identifiers, the ECID also in
+        /// cfgutil's spelling (`0x…`, no leading zeros) and the device's own
+        /// name, as cfgutil's messages can hold them.
+        let masked: [String]
 
-        init(name: String, identifiers: [String]) {
+        init(name: String, identifiers: [String], masked: [String]? = nil) {
             self.name = name
             self.identifiers = identifiers
+            self.masked = masked ?? identifiers
         }
 
         /// The same device: a shared identifier, or the same name when neither has one.
@@ -104,6 +108,14 @@ final class DeviceActionController {
             let identifiers = [device.serialNumber, device.displayUDID, device.ecid].compactMap { $0 }
             name = device.serialNumber.map { "\(device.modelDisplayName) (\($0))" } ?? device.modelDisplayName
             self.identifiers = identifiers.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+            // The device's name only when it isn't part of the model name
+            // ("iPad" would mask every "iPad" in the log).
+            let ownName = device.lockdownInfo?.deviceName.flatMap { name -> String? in
+                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty || device.modelDisplayName.localizedCaseInsensitiveContains(trimmed) ? nil : trimmed
+            }
+            let extra = [device.ecid.map(Configurator.cfgutilECID), ownName].compactMap { $0 }
+            masked = (self.identifiers + extra).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         }
     }
 
@@ -122,7 +134,7 @@ final class DeviceActionController {
     /// Orange and red results stay until dismissed: they ask for something.
     @ObservationIgnored var backResultLifetime: Duration = .seconds(10)
     /// Results the pointer rests on: they don't close by themselves meanwhile.
-    @ObservationIgnored private var heldWaits: Set<ReturnWait.ID> = []
+    @ObservationIgnored private(set) var heldWaits: Set<ReturnWait.ID> = []
 
     /// One device the app is waiting for, or how that wait ended.
     struct ReturnWait: Identifiable, Equatable {
@@ -158,7 +170,7 @@ final class DeviceActionController {
         case done
         case failed(String)
         case trustRequired(deviceID: UInt64)
-        /// The administrator prompt was cancelled: nothing was done.
+        /// The administrator prompt was canceled: nothing was done.
         case cancelled
         /// The VDM went out, but the device's reply was missed: it may
         /// already be rebooting.
@@ -378,7 +390,7 @@ final class DeviceActionController {
         lastError = nil
         trustRequiredDeviceID = nil
         // A new action on a device replaces its earlier result in the bar.
-        returnWaits.removeAll { $0.state != .waiting && $0.target.isSameDevice(as: target) }
+        removeWaits { $0.state != .waiting && $0.target.isSameDevice(as: target) }
         let started = ContinuousClock.now
         let startDate = Date.now
         let task = Task {
@@ -475,9 +487,11 @@ final class DeviceActionController {
     /// while the pointer rests on it (`holdWait`).
     private func closeWhenSeen(_ id: ReturnWait.ID) async {
         try? await Task.sleep(for: backResultLifetime)
-        while heldWaits.contains(id) {
+        // Ends as soon as the row is gone (dismissed, or replaced by a new action).
+        while heldWaits.contains(id), returnWaits.contains(where: { $0.id == id }) {
             try? await Task.sleep(for: .milliseconds(500))
         }
+        heldWaits.remove(id)
         returnWaits.removeAll { $0.id == id && $0.state == .back }
     }
 
@@ -494,7 +508,14 @@ final class DeviceActionController {
     /// Takes a finished wait's result away; a running one is stopped first.
     func dismissWait(_ id: ReturnWait.ID) {
         if returnWaits.first(where: { $0.id == id })?.state == .waiting { return stopWaiting(id) }
-        returnWaits.removeAll { $0.id == id }
+        removeWaits { $0.id == id }
+    }
+
+    /// Takes rows out of the bar, and their pointer hold with them: a row
+    /// removed from under the pointer is never told the pointer left.
+    private func removeWaits(where shouldRemove: (ReturnWait) -> Bool) {
+        for wait in returnWaits where shouldRemove(wait) { heldWaits.remove(wait.id) }
+        returnWaits.removeAll(where: shouldRemove)
     }
 
     private func note(_ text: String?, _ simulated: Bool) -> String? {
@@ -512,17 +533,17 @@ final class DeviceActionController {
                                     duration: TimeInterval) {
         activityLog?.recordAction(action.notConfirmedSummary(target.name), note: note(text, simulated), isWarning: true,
                                   service: action.service, connection: simulated ? "Demo" : nil,
-                                  devices: target.identifiers, duration: duration)
+                                  devices: target.masked, duration: duration)
     }
 
     private func record(_ action: Action, _ target: Target, failed: Bool, note: String?, simulated: Bool,
                         duration: TimeInterval, summary: String? = nil) {
         activityLog?.recordAction(summary ?? action.summary(target.name, failed: failed), note: note, failed: failed,
                                   service: action.service, connection: simulated ? "Demo" : nil,
-                                  devices: target.identifiers, duration: duration)
+                                  devices: target.masked, duration: duration)
     }
 
-    /// Done, failed with a message, or cancelled at the authorization prompt
+    /// Done, failed with a message, or canceled at the authorization prompt
     /// (cancellation is intentionally silent, and not recorded).
     nonisolated static func runPrivilegedVDM(_ action: String, deviceEntryID: UInt64) -> Outcome {
         switch executeViaAppleScript(PrivilegedVDM.commandArguments(action: action, deviceEntryID: deviceEntryID)) {
@@ -572,11 +593,27 @@ final class DeviceActionController {
     /// What osascript's exit status and error output mean.
     nonisolated static func runResult(status: Int32, errorText: String) -> RunResult {
         if status == 0 { return .success }
-        // osascript returns -128 when the user cancels the authorization dialog.
-        if errorText.contains("-128") || errorText.contains("User canceled") { return .cancelled }
+        // osascript ends with "(-128)" when the user cancels the authorization dialog.
+        if errorText.contains("(-128)") || errorText.contains("User canceled") { return .cancelled }
         if errorText.contains(VDMToolReplyMissed) { return .replyMissed }
-        // The root helper's message is the last line; osascript puts its own words before it.
-        return .failure(errorText.isEmpty ? "The command failed (exit \(status))." : errorText)
+        let message = helperMessage(errorText)
+        return .failure(message.isEmpty ? "The command failed (exit \(status))." : message)
+    }
+
+    /// The root helper's own sentence: its last line, without osascript's
+    /// words around it ("0:214: execution error: … (5)").
+    nonisolated static func helperMessage(_ errorText: String) -> String {
+        var text = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let prefix = text.range(of: #"^\d+:\d+: execution error: "#, options: .regularExpression) {
+            text.removeSubrange(prefix)
+        }
+        if let code = text.range(of: #"\s*\(-?\d+\)$"#, options: .regularExpression) {
+            text.removeSubrange(code)
+        }
+        let lines = text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return lines.last ?? ""
     }
 
     nonisolated static let unverifiedApp =

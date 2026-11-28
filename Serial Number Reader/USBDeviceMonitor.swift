@@ -7,7 +7,7 @@ import os
 
 /// Watches IOKit for Apple USB devices (vendor ID 0x05AC) arriving and
 /// leaving, classifies them by product ID, and publishes an observable list.
-/// The UI consumes `devices` and nothing else touches IOKit.
+/// The UI consumes `devices` and nothing else watches USB.
 ///
 /// In demo mode it doesn't watch USB at all and lists only `DemoUSB`'s
 /// pretend iPhone: real devices are hidden and nothing is read from them.
@@ -75,7 +75,8 @@ final class USBDeviceMonitor {
         followDemoMode()
     }
 
-    /// Stops everything: no more watching, the list is emptied.
+    /// Stops everything: no more watching, the list is emptied. Used by the
+    /// tests only (the app watches until it quits).
     func stop() {
         isStarted = false
         stopWatching()
@@ -247,9 +248,10 @@ final class USBDeviceMonitor {
                 if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
                 guard realDevices.contains(where: { $0.id == deviceID && $0.isConnected }) else { return }
                 let hardware = hardware
-                let info = try? await Task.detached(priority: .utility) {
+                // Socket reads with timeouts: off Swift concurrency's shared threads.
+                let info = try? await BlockingWork.run {
                     try hardware.deviceInfo(udid: udid)
-                }.value
+                }
                 if let info {
                     apply(info, toDeviceID: deviceID)
                     refreshTrust(deviceID: deviceID)
@@ -270,7 +272,7 @@ final class USBDeviceMonitor {
         else { return }
         let hardware = hardware
         Task {
-            let trusted = await Task.detached(priority: .utility) { hardware.hasPairRecord(udid: udid) }.value
+            let trusted = await BlockingWork.run { hardware.hasPairRecord(udid: udid) }
             if let index = realDevices.firstIndex(where: { $0.id == deviceID }) {
                 realDevices[index].isTrusted = trusted
             }
@@ -290,13 +292,13 @@ final class USBDeviceMonitor {
             for attempt in 0..<4 {
                 if attempt > 0 { try? await Task.sleep(for: .seconds(2)) }
                 guard let device = realDevices.first(where: { $0.id == deviceID && $0.isConnected }) else { return }
-                let listed = (try? await Task.detached(priority: .utility) { try hardware.listConfiguratorDevices() }.value) ?? []
+                let listed = (try? await BlockingWork.run { try hardware.listConfiguratorDevices() }) ?? []
                 if let match = Self.configuratorMatch(in: listed, locationID: device.locationID, ecid: device.ecid) {
                     apply(match, toDeviceID: deviceID)
                     return
                 }
             }
-            logger.debug("Configurator didn't identify device \(deviceID)")
+            logger.debug("Configurator didn’t identify device \(deviceID)")
         }
     }
 

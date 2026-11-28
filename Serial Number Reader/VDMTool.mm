@@ -1,3 +1,20 @@
+//
+// Copyright (C) 2019 osy86. All rights reserved.
+// Copyright (C) 2021 The Asahi Linux Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
 #import "VDMTool.h"
 #import "AppleHPMLib.h"
 
@@ -7,9 +24,9 @@
 #include <string>
 #include <vector>
 
-// Portions derived from github.com/AsahiLinux/macvdmtool (Apache-2.0) and
-// github.com/osy/ThunderboltPatcher. The VDM payloads and ACE2 host-interface
-// command sequences originate there. Reworked to:
+// Portions derived from github.com/AsahiLinux/macvdmtool (Apache-2.0), which
+// is based on portions of github.com/osy/ThunderboltPatcher. The VDM payloads
+// and ACE2 host-interface command sequences originate there. Reworked to:
 //   * send only to the selected device's own USB-C port (found by
 //     USBCPort and checked again just before sending), opening no other
 //     port: a device the app can't see (a locked iPhone, another Mac on a
@@ -66,10 +83,23 @@ struct HPMPort {
 
     ~HPMPort() {
         if (plugin) {
-            // Restore the port only if it was put into debug mode;
-            // ignore errors on teardown.
-            if (inDebugMode)
-                command(0, 'DBMa', std::string("\x00", 1));
+            // Restore the port only if it was put into debug mode. An error
+            // here doesn't change the result (an exception may not leave a
+            // destructor: it would end the helper through std::terminate);
+            // it's only written to standard error. After a Restart the device
+            // may already have dropped off the port, so a failed reset is
+            // expected then and must not turn a sent command into a failure.
+            // A port that was in debug mode before the helper started is put
+            // back too, as upstream macvdmtool does.
+            if (inDebugMode) {
+                bool reset = false;
+                try {
+                    reset = command(0, 'DBMa', std::string("\x00", 1)) == 0;
+                } catch (...) {
+                }
+                if (!reset)
+                    fprintf(stderr, "The USB-C port couldn’t be taken out of debug mode; unplug and reconnect the device if the port misbehaves.\n");
+            }
             IODestroyPlugInInterface(plugin);
         }
     }

@@ -82,6 +82,10 @@ final class RestoreController {
     /// Said after a Mac's restore: a Mac that starts up doesn't appear on USB.
     nonisolated static let macNotFollowed =
         "A Mac that starts up doesn’t appear on USB, so the app can’t confirm it came back. Check the Mac itself."
+    /// After a Restore that cfgutil reported as done, the device is still in Recovery or DFU mode.
+    nonisolated static func stillInDeviceMode(_ mode: DeviceMode) -> String {
+        "Apple Configurator finished, but the device is still in \(mode == .dfu ? "DFU" : "Recovery") mode. Check the device and try again."
+    }
     /// The step shown while waiting for the restored device.
     nonisolated static let waitingStep = "Waiting for the device to start up"
 
@@ -105,9 +109,15 @@ final class RestoreController {
     /// - Parameters:
     ///   - serialNumber: named in the activity log, when known.
     ///   - isMac: a Mac, whose return after a Restore can't be seen on USB.
+    ///   - mayBeMac: a device whose model isn't known, in Recovery or DFU: it
+    ///     may be a Mac, so not seeing it after a Restore isn't a failure
+    ///     (unless it's still on USB in Recovery or DFU mode).
+    ///   - masked: more values to mask in the bug-report export, such as the
+    ///     device's own name (`DeviceActionController.Target.masked`).
     @discardableResult
     func start(_ operation: Configurator.Operation, ecid: String, deviceName: String,
-               serialNumber: String? = nil, isMac: Bool = false) -> Task<Void, Never>? {
+               serialNumber: String? = nil, isMac: Bool = false, mayBeMac: Bool = false,
+               masked: [String] = []) -> Task<Void, Never>? {
         guard !isRunning else {
             refusal = "Another restore or revive is still running. Wait until it finishes, then try again."
             return nil
@@ -143,7 +153,9 @@ final class RestoreController {
         append("Started \(kind == .restore ? "restore" : "revive") of \(deviceName)"
                + (ipswName.map { " with \($0)" } ?? ""))
         let named = serialNumber.map { "\(deviceName) (\($0))" } ?? deviceName
-        let devices = [serialNumber, ecid].compactMap { $0 }
+        // The ECID in both spellings: cfgutil's (`0x…`) and 16 hex digits.
+        let devices = ([serialNumber, ecid, Configurator.normalizedECID(ecid)].compactMap { $0 } + masked)
+            .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         let verb = kind == .restore ? "restore" : "revive"
         activityLog?.recordAction("Started to \(verb) \(named) with Apple Configurator",
                                   note: note(kind == .restore ? "Firmware: \(ipswName ?? "the latest signed version")." : nil),
@@ -152,7 +164,7 @@ final class RestoreController {
         let startDate = Date.now
         // After a Restore, success only once the same device has started up
         // (not after a Revive: a device with a passcode stays off USB until unlocked).
-        let expectation: DeviceReturnExpectation? = kind == .restore && !isMac ? .restore(ecid: ecid) : nil
+        let expectation: DeviceReturnExpectation? = kind == .restore && !isMac ? .restore(ecid: ecid, mayBeMac: mayBeMac) : nil
         func elapsed() -> TimeInterval {
             let duration = started.duration(to: .now)
             return Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
@@ -177,7 +189,14 @@ final class RestoreController {
                     switch await returnWatch.wait(for: expectation, since: startDate) {
                     case .back: break
                     case .backUnconfirmed(let text): confirmation = text
-                    case .notBack(let message): throw Configurator.Failure(message: message)
+                    case .notBack(let message):
+                        guard expectation.mayStayHidden else { throw Configurator.Failure(message: message) }
+                        // Not seen starting up may be a Mac out of sight; still on USB
+                        // in Recovery or DFU mode is a restore that didn't work.
+                        if let mode = returnWatch.deviceMode(ofECID: ecid, among: [.recovery, .dfu]) {
+                            throw Configurator.Failure(message: Self.stillInDeviceMode(mode))
+                        }
+                        confirmation = message
                     case .stopped: throw CancellationError()
                     }
                 }
@@ -186,7 +205,8 @@ final class RestoreController {
                 job?.note = confirmation
                 append(confirmation.map { "Completed. \($0)" } ?? "Completed")
                 activityLog?.recordAction("\(kind == .restore ? "Restored" : "Revived") \(named) with Apple Configurator",
-                                          note: note(confirmation), service: "Apple Configurator", connection: connection,
+                                          note: note(confirmation), isWarning: confirmation != nil,
+                                          service: "Apple Configurator", connection: connection,
                                           devices: devices, duration: elapsed())
             } catch {
                 job?.state = .failed(error.localizedDescription)

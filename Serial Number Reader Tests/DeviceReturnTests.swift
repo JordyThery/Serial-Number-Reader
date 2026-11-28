@@ -234,6 +234,27 @@ struct DeviceReturnTests {
         #expect(DeviceReturnExpectation.restart(of: known).modes == [.recovery])
     }
 
+    @Test("A green result dismissed while the pointer rests on it leaves no hold and no polling behind")
+    func dismissedWhileHeld() async throws {
+        let list = List()
+        let actions = controller(TrapHardware(), list, log: ActivityLog())
+        actions.backResultLifetime = .milliseconds(20)
+        list.devices = [Self.dfu(id: 32, ecid: Self.ecid, at: .now.addingTimeInterval(5))]
+
+        actions.enterDFU(device: Self.booted(at: .distantPast))
+        await actions.currentTask?.value
+        await actions.currentWaitTask?.value
+        let held = try #require(actions.returnWaits.last)
+        #expect(held.state == .back)
+        // The pointer rests on it, then Dismiss removes it: the view is never told the pointer left.
+        actions.holdWait(held.id, true)
+        actions.dismissWait(held.id)
+        #expect(!actions.heldWaits.contains(held.id))
+        // The closing task ends instead of polling for the rest of the launch.
+        await actions.closingTask?.value
+        #expect(actions.heldWaits.isEmpty)
+    }
+
     @Test("A green result closes by itself, not while the pointer rests on it; orange and red stay")
     func greenClosesByItself() async throws {
         let list = List()
@@ -351,5 +372,41 @@ struct DeviceReturnTests {
         await mac.value
         #expect(restore.job?.state == .succeeded)
         #expect(restore.job?.note == RestoreController.macNotFollowed)
+    }
+
+    @Test("A Restore of a device that may be a Mac (no known model, in Recovery) that doesn't show up isn't a failure")
+    func restoreOfPossibleMac() async throws {
+        let list = List()
+        let log = ActivityLog()
+        let restore = RestoreController(activityLog: log, run: { _, _ in AsyncThrowingStream { $0.finish() } })
+        restore.returnWatch = DeviceReturnWatch(devices: { list.devices }, interval: .milliseconds(5),
+                                                maximumWait: .milliseconds(50))
+        let unknown = Self.recovery(id: 14, ecid: Self.ecid)
+        #expect(DeviceReturnExpectation.mayBeMac(unknown))
+        #expect(!DeviceReturnExpectation.mayBeMac(Self.booted()))
+
+        let job = try #require(restore.start(.restore(ipsw: nil), ecid: Configurator.cfgutilECID(Self.ecid),
+                                             deviceName: "Unknown", mayBeMac: true))
+        await job.value
+        #expect(restore.job?.state == .succeeded)
+        #expect(restore.job?.note == DeviceReturnExpectation.restore(ecid: Self.ecid, mayBeMac: true).notBackMessage)
+        #expect(log.entries.last?.isFailure == false)
+        #expect(log.entries.last?.isWarning == true)
+
+        // Back on USB with the same ECID, but still in Recovery mode: the restore didn't work.
+        list.devices = [Self.recovery(id: 15, ecid: Self.ecid)]
+        let stuck = try #require(restore.start(.restore(ipsw: nil), ecid: Configurator.cfgutilECID(Self.ecid),
+                                               deviceName: "Unknown", mayBeMac: true, masked: ["Placeholder’s Mac"]))
+        await stuck.value
+        #expect(restore.job?.state == .failed(RestoreController.stillInDeviceMode(.recovery)))
+        #expect(log.entries.last?.isFailure == true)
+        #expect(log.entries.last?.identifiers.contains { $0.value == "Placeholder’s Mac" } == true)
+        list.devices = []
+
+        // A known iPhone that doesn't come back still fails.
+        let iPhone = try #require(restore.start(.restore(ipsw: nil), ecid: Configurator.cfgutilECID(Self.otherECID),
+                                                deviceName: "iPhone"))
+        await iPhone.value
+        if case .failed = restore.job?.state {} else { Issue.record("expected a failure, got \(String(describing: restore.job?.state))") }
     }
 }
