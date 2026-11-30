@@ -26,3 +26,4 @@ DerivedData/
 # Release zips and test results
 Serial-Number-Reader-*.zip
 *.xcresult
+hig-review/
