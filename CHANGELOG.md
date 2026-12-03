@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.7.3 — 2026-12-03
+
+### Changed
+
+- Requests to Jamf identify Serial Number Reader by name and version, as Jamf
+  recommends.
+
+### Fixed
+
+- When a server answers an error with a web page, the error message no longer
+  shows the page’s code; the activity log still keeps the full answer.
+
 ## 1.7.2 — 2026-11-28
 
 ### Fixed

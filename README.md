@@ -66,9 +66,9 @@ After Restart, Enter DFU and Restore the app waits until the same device (by its
 
 Open **Settings › Connections** and add a connection with **+**. **Test Connection** checks it. Each connection is one of:
 
-- **Jamf Pro**, signing in with an **API client** or a **Username and password** — enter your Jamf Pro server URL and credentials. The account needs read access to mobile devices, and to computers for looking up Macs (and update access to edit asset tags).
-- **Jamf Platform API** — create an integration in [Jamf Account](https://account.jamf.com) scoped to a **platform environment**, with the `devices:read` permission (plus `devices:update` to edit asset tags). Enter its region, client ID, client secret and environment ID. The Jamf Pro URL is optional and only used for “Open in Jamf Pro” links. Integrations expire after six months.
-- **Jamf School** — enter your Jamf School URL, Network ID and an API key (Organization › Settings › API) with read access to devices, plus write access to edit asset tags.
+- **Jamf Pro**, signing in with an **API client** or a **Username and password** — enter your Jamf Pro server URL and credentials. The privileges are under [Permissions](#permissions).
+- **Jamf Platform API** — create an integration in [Jamf Account](https://account.jamf.com) scoped to a **platform environment**, with the permissions under [Permissions](#permissions). Enter its region, client ID, client secret and environment ID. The Jamf Pro URL is optional and only used for “Open in Jamf Pro” links. Integrations expire after six months.
+- **Jamf School** — enter your Jamf School URL, Network ID and an API key (Organization › Settings › API) with the methods under [Permissions](#permissions).
 
 Settings from versions before saved connections are converted once, automatically; the old settings are left as they were.
 
@@ -81,7 +81,7 @@ This is optional; without an Apple account the app never contacts Apple Business
 **Create the API account.**
 
 1. Sign in to [Apple Business](https://business.apple.com) or [Apple School Manager](https://school.apple.com) and open the **API** section of the preferences (your name at the bottom of the sidebar → Preferences → API).
-2. The app only reads. Create an API account for this app alone, so you can revoke it on its own.
+2. The app only reads. Create an API account for this app alone, so you can revoke it on its own; its role is under [Permissions](#permissions).
 3. Download the **private key** (a `.pem` file) when it is shown — Apple shows it only once — and note the **Client ID** and **Key ID**.
 
 **Configure the app.** Open **Settings › Connections**, add a connection with **+** and choose **Apple Business** or **Apple School Manager**. Enter the Client ID and Key ID, paste the private key or import the `.pem` file, then click **Test Connection**. The first Apple account you save is the one in use; with several, choose it with the toolbar picker, the **Connection** menu or **Use This Account**. Select a device in the sidebar: its Apple section appears below the Jamf section once the serial number is known. The app signs in with OAuth 2.0 client credentials and a short-lived ES256 client assertion, and keeps the access token until shortly before it expires. Apple allows about 20 requests a minute per organization; the app stays under that and waits when asked to.
@@ -133,6 +133,41 @@ The app runs outside the App Sandbox: it needs direct IOKit access for USB enume
 - `BlockingWork` — runs blocking USB work and child processes off the main thread.
 - `AboutInfo` — the About window and the acknowledgement.
 - `PreviewSupport` — Xcode previews in Demo Mode, without a device or a saved connection.
+
+## Permissions
+
+Serial Number Reader only needs to read devices, plus one update permission to edit asset tags. The permissions are set on a Jamf Pro API role (Settings › API Roles and Clients) or on the user account’s privileges, on a Jamf Account API integration for the Platform API, on the Jamf School API key, and on the Apple Business API account’s role. A missing optional one only turns off the feature that needs it: without an update permission the asset tag can’t be saved, and without Read Computers Macs can’t be looked up in Jamf Pro.
+
+### Jamf Pro
+
+| Permission | Needed for | Endpoint |
+|---|---|---|
+| Read Mobile Devices | **Required.** Looking up iPhones and iPads, and every device before it is looked up as a Mac | `GET api/v2/mobile-devices/detail`, `GET JSSResource/mobiledevices/…/subset/General` |
+| Read Computers | Optional. Looking up Macs | `GET api/v4/computers-inventory` |
+| Update Mobile Devices | Optional. Editing an iPhone’s or iPad’s asset tag | `PATCH api/v2/mobile-devices/{id}` |
+| Update Computers | Optional. Editing a Mac’s asset tag | `PATCH api/v4/computers-inventory-detail/{id}` |
+
+### Jamf Platform API
+
+| Permission | Needed for | Endpoint |
+|---|---|---|
+| Devices — Read (`devices:read`) | **Required.** Test Connection and looking up iPhones, iPads and Macs | `GET pro/v2/mobile-devices/detail`, `GET pro/v4/computers-inventory` |
+| Devices — Update (`devices:update`) | Optional. Editing asset tags | `PATCH pro/v2/mobile-devices/{id}`, `PATCH pro/v4/computers-inventory-detail/{id}` |
+
+### Jamf School
+
+| Permission | Needed for | Endpoint |
+|---|---|---|
+| Get devices | **Required.** Test Connection and looking up a device by serial number | `GET api/devices` |
+| Get device details | **Required.** Reading the device’s record in every lookup | `GET api/devices/{udid}` |
+| Update details | Optional. Editing asset tags | `POST api/devices/{udid}/details` |
+
+### Apple Business and Apple School Manager
+
+| Permission | Needed for | Endpoint |
+|---|---|---|
+| View device management services and add devices with Apple Configurator (Apple Business role) | **Required.** Test Connection and looking up a device, its device management service and AppleCare coverage | `GET v1/mdmServers`, `GET v1/orgDevices/…` |
+| API account (Apple School Manager asks for no role) | **Required.** The same reads in Apple School Manager | `GET v1/mdmServers`, `GET v1/orgDevices/…` |
 
 ## Credits
 
