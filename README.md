@@ -166,7 +166,7 @@ Serial Number Reader only needs to read devices, plus one update permission to e
 
 | Permission | Needed for | Endpoint |
 |---|---|---|
-| View device management services and add devices with Apple Configurator (Apple Business role) | **Required.** Test Connection and looking up a device, its device management service and AppleCare coverage | `GET v1/mdmServers`, `GET v1/orgDevices/…` |
+| View device management services, manage default platform assignment, and add devices with Apple Configurator (Apple Business role) | **Required.** Test Connection and looking up a device, its device management service and AppleCare coverage | `GET v1/mdmServers`, `GET v1/orgDevices/…` |
 | API account (Apple School Manager asks for no role) | **Required.** The same reads in Apple School Manager | `GET v1/mdmServers`, `GET v1/orgDevices/…` |
 
 ## Credits
