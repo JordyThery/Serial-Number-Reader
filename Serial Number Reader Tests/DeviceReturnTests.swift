@@ -588,6 +588,8 @@ struct DeviceReturnTests {
         #expect(restart.arrivedText == "is back")
         #expect(restart.awaitedText == "to come back")
         #expect(restart.missedText == "didn’t come back")
+        // A missed reply keeps the Mac's USB location for the orange note.
+        #expect(dfu.afterMissedReply().locationID == Self.macLocation)
         let recovery = DeviceReturnExpectation.restart(of: Self.knownMacInRecovery(id: 0x52))
         #expect(recovery.arrivedText.hasPrefix("is back"))
     }

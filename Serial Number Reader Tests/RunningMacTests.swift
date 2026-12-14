@@ -399,6 +399,9 @@ struct RunningMacTests {
         #expect(monitor.replacements[mac.id] == dfu.id)
         #expect(DeviceSelection.next(selected: mac.id, old: [dfu.id, mac.id], new: [dfu.id],
                                      replacements: monitor.replacements) == dfu.id)
+        // IOKit publishing the same entry again keeps the carried serial.
+        monitor.add(dfu)
+        #expect(monitor.devices.first?.serialFromEarlierMode == Self.serial)
     }
 
     @Test("Restart from DFU: the running Mac with the DFU device's ECID replaces the DFU row")

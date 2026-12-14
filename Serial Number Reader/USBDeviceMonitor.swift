@@ -162,6 +162,7 @@ final class USBDeviceMonitor {
         if let notifyPort { IONotificationPortDestroy(notifyPort) }
         notifyPort = nil
         realDevices.removeAll()
+        replacements.removeAll()
     }
 
     /// Matching dictionary for USB devices.
@@ -205,6 +206,8 @@ final class USBDeviceMonitor {
                 updated.modelInfo = existing.modelInfo
                 updated.isTrusted = existing.isTrusted
             }
+            // Only ever set on an ECID match; the row it came from is gone.
+            updated.serialFromEarlierMode = existing.serialFromEarlierMode
             realDevices[index] = updated
         } else {
             // Drop this device's own stale disconnected rows so a

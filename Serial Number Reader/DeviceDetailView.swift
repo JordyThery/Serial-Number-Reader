@@ -328,9 +328,9 @@ struct DeviceDetailView: View {
         }
     }
 
-    /// The info line under a running Mac's actions, and why a restoring
-    /// device has none; empty in another mode. A restoring device is named as
-    /// what it is.
+    /// The footer of a running Mac's actions (Restart and Enter DFU), and why
+    /// a restoring device has none (named as what it is). The other modes
+    /// have their own footer (`actionsFooterText`), so they get "".
     nonisolated static func noActionsText(for device: USBDevice) -> String {
         switch device.mode {
         case .running:

@@ -314,6 +314,7 @@ final class DeviceActionController {
     /// Asks a booted device to reboot into Recovery mode via lockdownd —
     /// unpaired where allowed, otherwise over the Mac's trusted connection.
     func enterRecovery(device: USBDevice) {
+        // Before the identifier checks below, so the mode's reason is shown.
         if let refusal = Self.modeRefusal(.enterRecovery, mode: device.mode) {
             lastError = refusal
             return
@@ -355,6 +356,7 @@ final class DeviceActionController {
     /// Removes the pairing between this Mac and a booted device, on both
     /// sides, through Apple Configurator. `onSuccess` runs on the main actor.
     func removeTrust(device: USBDevice, onSuccess: @escaping @MainActor () -> Void) {
+        // Before the identifier checks below, so the mode's reason is shown.
         if let refusal = Self.modeRefusal(.removeTrust, mode: device.mode) {
             lastError = refusal
             return

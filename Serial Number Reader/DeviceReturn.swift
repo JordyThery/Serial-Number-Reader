@@ -170,8 +170,10 @@ extension DeviceReturnExpectation {
         case .recovery: [.recovery]
         case .dfu: [.normal, .recovery]
         case .normal: [.normal]
-        // Never restarted by the app (no USB actions); for completeness.
-        case .running, .restoring: [.running]
+        // A running Mac starts up again.
+        case .running: [.running]
+        // Never reached: a restoring device gets no action (`modeRefusal`).
+        case .restoring: []
         }
         if mayBeMac { modes.insert(.normal) }
         // A Mac that started up: Running with the same ECID counts as back.
@@ -229,7 +231,7 @@ extension DeviceReturnExpectation {
         Self(ecid: ecid, previousID: previousID, modes: modes, timeout: timeout,
              notBackMessage: mayStayHidden ? notBackMessage
                 : "The device didn’t confirm the command and hasn’t come back within \(Self.words(timeout)). Check the device and try again if needed.",
-             mayStayHidden: mayStayHidden)
+             mayStayHidden: mayStayHidden, locationID: locationID)
     }
 
     private nonisolated static func words(_ timeout: Duration) -> String {

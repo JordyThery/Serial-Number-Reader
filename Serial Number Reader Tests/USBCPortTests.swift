@@ -132,6 +132,8 @@ struct USBCPortTests {
         // Just outside the running-Mac range.
         #expect(locate(FakePortRegistry.mac(productID: 0x1900)) == .failure(.notAppleDevice))
         #expect(locate(FakePortRegistry.mac(productID: 0x1906)) == .failure(.notAppleDevice))
+        // The restore OS, inside the booted range: a device being restored gets nothing, the root side included.
+        #expect(locate(FakePortRegistry.mac(productID: 0x12AC)) == .failure(.notAppleDevice))
 
         let otherVendor = FakePortRegistry.mac()
         otherVendor.set(FakePortRegistry.deviceID, "idVendor", .number(0x1234))
