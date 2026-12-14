@@ -8,8 +8,8 @@ import Foundation
 /// settings storage once returned the list as it was before a save: in the
 /// 1.8.0 release check a deleted Apple account was still read back
 /// (`deletingTheAccountInUse`, `storedApart`), although the save itself had
-/// worked. With nothing on disk and no settings service in between, that
-/// can't happen.
+/// worked. What inside macOS caused it isn't known; with nothing on disk and
+/// no settings service in between, it can't happen.
 ///
 /// `onDisk: true` keeps the real domain, for the tests that check what macOS
 /// itself does with a domain (emptied, no file left in ~/Library/Preferences).
@@ -71,9 +71,13 @@ final class InMemoryDefaults: UserDefaults, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Any] = [:]
 
+    /// A throwaway domain behind `super`, never the app's own: a call that
+    /// isn't overridden here can't reach the real settings either.
+    static let fallbackDomain = "be.jordythery.SerialNumberReader.in-memory-test-settings"
+
     init() {
         // The values come from the overrides below, never from this domain.
-        super.init(suiteName: nil)!
+        super.init(suiteName: Self.fallbackDomain)!
     }
 
     override func object(forKey defaultName: String) -> Any? {

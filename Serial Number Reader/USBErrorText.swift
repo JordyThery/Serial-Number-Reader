@@ -49,7 +49,7 @@ nonisolated enum USBErrorText {
         // VDMTool.mm: talking to the port.
         (prefix("IOCreatePlugInInterfaceForService failed", "QueryInterface failed", "Reading the USB-C port failed",
                 "Couldn’t write the command to the USB-C port", "Couldn’t unlock the USB-C port",
-                "Couldn’t prepare the USB-C port", "Port RID "),
+                "Couldn’t prepare the USB-C port"),
          portNoResponse),
         // VDMTool.mm: the device's side.
         (prefix("Couldn’t send the command to the device", "The device rejected the command"), commandNotAccepted),

@@ -96,7 +96,7 @@ final class DemoSmokeUITests: JTKitUITestCase {
     // MARK: Tests
 
     func test1Launch() {
-        XCTAssertTrue(window(titled: "Serial Number Reader").waitForExistence(timeout: 20), "The main window did not open")
+        XCTAssertTrue(app.mainWindow.waitForExistence(timeout: 20), "The main window did not open")
         XCTAssertTrue(anyContaining("Real devices aren’t shown in Demo Mode").exists, "No demo note in the sidebar")
         selectPretendIPhone()
     }
@@ -486,5 +486,13 @@ private struct ClipboardContents {
             return item
         }
         if !restored.isEmpty { pasteboard.writeObjects(restored) }
+    }
+}
+
+extension XCUIApplication {
+    /// The main window: the one with the device list. Its title is the
+    /// selected device's model, or "Devices", never the app's name.
+    var mainWindow: XCUIElement {
+        windows.containing(.outline, identifier: nil).firstMatch
     }
 }

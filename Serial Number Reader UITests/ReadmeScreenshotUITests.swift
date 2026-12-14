@@ -19,7 +19,7 @@ final class ReadmeScreenshotUITests: JTKitUITestCase {
     }
 
     func testMainWindowScreenshot() {
-        let window = self.window(titled: "Serial Number Reader")
+        let window = app.mainWindow
         XCTAssertTrue(window.waitForExistence(timeout: 20), "The main window did not open")
         tap(app.outlines.firstMatch.cells.firstMatch, timeout: 20)
         XCTAssertTrue(any("Jamf Name").waitForExistence(timeout: 20), "The lookup found no record")
@@ -34,7 +34,7 @@ final class ReadmeScreenshotUITests: JTKitUITestCase {
 
     /// The pretend iPhone's Apple section, found in the demo organization.
     func testAppleSectionScreenshot() {
-        let window = self.window(titled: "Serial Number Reader")
+        let window = app.mainWindow
         XCTAssertTrue(window.waitForExistence(timeout: 20), "The main window did not open")
         tap(app.outlines.firstMatch.cells.firstMatch, timeout: 20)
         XCTAssertTrue(any("Jamf Name").waitForExistence(timeout: 20), "The lookup found no record")

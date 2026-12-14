@@ -5,8 +5,8 @@
 ### New
 
 - A notification tells you when a Restore or Revive ends while Serial Number
-  Reader is in the background. The app asks for permission at your first
-  restore.
+  Reader is in the background. The app asks for permission the first time
+  you start one.
 - The last step of a Restore says how long the app waits for the device to
   start up, and has **Stop Waiting**, like the bar after Restart.
 
@@ -17,7 +17,8 @@
 - The window title shows the selected device’s model, with its serial number
   (or its mode) below it.
 - Serial Number Reader has one main window.
-- Closing the window now quits the app. During a restore, it asks first.
+- Closing the window now quits the app. During a restore, it asks first;
+  if you keep the restore running, the window opens again.
 - The bars above the device details (restore progress, devices being waited
   for) take at most 40% of the window and scroll beyond that, so the details
   always keep room.

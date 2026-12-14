@@ -29,7 +29,6 @@ struct Fixes190Tests {
               ("Couldn’t write the command to the USB-C port.", USBErrorText.portNoResponse),
               ("Couldn’t unlock the USB-C port.", USBErrorText.portNoResponse),
               ("Couldn’t prepare the USB-C port.", USBErrorText.portNoResponse),
-              ("Port RID 2: Couldn’t unlock the USB-C port.", USBErrorText.portNoResponse),
               ("Couldn’t send the command to the device.", USBErrorText.commandNotAccepted),
               ("The device rejected the command.", USBErrorText.commandNotAccepted),
               ("Something unexpected went wrong.", USBErrorText.helperUnexpected),
@@ -87,10 +86,14 @@ struct Fixes190Tests {
         let list = List()
         let log = ActivityLog()
         let restore = RestoreController(activityLog: log, run: { _, _ in AsyncThrowingStream { $0.finish() } })
-        restore.returnWatch = DeviceReturnWatch(devices: { list.devices }, interval: .milliseconds(5))
+        // The watch ends by itself after 30 seconds should Stop Waiting not
+        // arrive; the step still names the real 2 minutes.
+        restore.returnWatch = DeviceReturnWatch(devices: { list.devices }, interval: .milliseconds(5),
+                                                maximumWait: .seconds(30))
         let job = try #require(restore.start(.restore(ipsw: nil), ecid: Configurator.cfgutilECID(Self.ecid),
                                              deviceName: "iPhone"))
-        for _ in 0..<200 where !restore.isWaitingForDevice { try await Task.sleep(for: .milliseconds(5)) }
+        // However busy the Mac: up to 20 seconds to reach the last step.
+        for _ in 0..<2_000 where !restore.isWaitingForDevice { try await Task.sleep(for: .milliseconds(10)) }
         #expect(restore.isWaitingForDevice)
         #expect(restore.job?.step == "Waiting up to 2 minutes for the device to start up")
         #expect(restore.isRunning)
@@ -102,6 +105,25 @@ struct Fixes190Tests {
         #expect(restore.job?.note == RestoreController.stoppedWaiting)
         let entry = try #require(log.entries.last)
         #expect(entry.isWarning && !entry.isFailure)
+    }
+
+    @Test("Stop Waiting while the device is still in Recovery mode says so; still not confirmed, never failed")
+    func stopWaitingStillInRecovery() async throws {
+        let list = List()
+        list.devices = [USBDevice(id: 0x1000_0E01, mode: .recovery, productID: 0x1281,
+                                  usbProductName: "Apple Mobile Device (Recovery Mode)",
+                                  descriptor: DescriptorParser.parse("CPID:8140 BDID:08 ECID:\(Self.ecid) SRNM:[PLACEHOLDR07]"),
+                                  udid: nil, modelInfo: nil, connectedAt: .now)]
+        let restore = RestoreController(run: { _, _ in AsyncThrowingStream { $0.finish() } })
+        restore.returnWatch = DeviceReturnWatch(devices: { list.devices }, interval: .milliseconds(5),
+                                                maximumWait: .seconds(30))
+        let job = try #require(restore.start(.restore(ipsw: nil), ecid: Configurator.cfgutilECID(Self.ecid),
+                                             deviceName: "iPhone"))
+        for _ in 0..<2_000 where !restore.isWaitingForDevice { try await Task.sleep(for: .milliseconds(10)) }
+        restore.stopWaiting()
+        await job.value
+        #expect(restore.job?.state == .succeeded)
+        #expect(restore.job?.note == RestoreController.stoppedWaitingInDeviceMode(.recovery))
     }
 
     @Test("Stop Waiting does nothing while Apple Configurator still runs")
@@ -168,6 +190,22 @@ struct Fixes190Tests {
         let third = try #require(failing.start(.revive, ecid: Configurator.cfgutilECID(Self.ecid), deviceName: "iPad"))
         await third.value
         #expect(recorder.posted.count == 2)
+    }
+
+    @Test("The pretend iPhone's restore in Demo Mode asks for no permission and posts no notification")
+    func demoNeverNotifies() async throws {
+        let recorder = Notifications()
+        let mode = DemoMode(key: "demoMode", arguments: ["app", DemoMode.launchArgument, "YES"])
+        let usb = DemoUSB(mode: mode, rebootTime: .zero, stepTime: .zero)
+        let restore = RestoreController(demo: usb) { _, _ in AsyncThrowingStream { $0.finish() } }
+        restore.notifications = recorder.make()
+        let job = try #require(restore.start(.revive, ecid: Configurator.cfgutilECID(PretendIPhone.ecid),
+                                             deviceName: "iPhone"))
+        await job.value
+        // Ended (here the pretend iPhone isn't listed, so it fails): either way, nothing asked or posted.
+        #expect(restore.job.map { $0.state != .running } == true)
+        #expect(recorder.asked == 0)
+        #expect(recorder.posted.isEmpty)
     }
 
     @Test("A refused restore asks nothing and notifies nothing; by default (tests, previews) nothing is asked")

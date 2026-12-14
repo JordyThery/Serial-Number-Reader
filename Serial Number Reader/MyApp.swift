@@ -27,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let monitor = USBDeviceMonitor(demo: AppDemo.usb)
     let restore = RestoreController(activityLog: .app, demo: AppDemo.usb)
     let actions = DeviceActionController(activityLog: .app, demo: AppDemo.usb)
+    /// Opens the main window again (set by the window itself): closing it
+    /// quits the app, and Keep Running during a restore brings it back.
+    var reopenMainWindow: (() -> Void)?
 
     override init() {
         super.init()
@@ -47,7 +50,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = "Quitting interrupts it, which leaves the device in Recovery mode until it’s restored again."
         alert.addButton(withTitle: "Keep Running")
         alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
-        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+        guard alert.runModal() == .alertSecondButtonReturn else {
+            // Closing the main window got here: it is already gone, so the
+            // restore's progress would be out of sight.
+            DispatchQueue.main.async { [weak self] in self?.reopenMainWindow?() }
+            return .terminateCancel
+        }
+        return .terminateNow
     }
 }
 
@@ -75,6 +84,7 @@ struct SerialNumberReaderApp: App {
             ContentView(monitor: monitor, jamf: jamf, appleBusiness: appleBusiness, actions: appDelegate.actions, restore: appDelegate.restore)
                 .environment(updates)
                 .frame(minWidth: 760, minHeight: 440)
+                .modifier(ReopensMainWindow(delegate: appDelegate))
                 .task {
                     // No update check under tests: neither in a sandbox run nor
                     // as the unit-test host (it shares the app's settings).
@@ -143,6 +153,19 @@ struct SerialNumberReaderApp: App {
     /// The device list in connection order (oldest first), as export rows.
     private var sessionRows: [SessionExport.Row] {
         monitor.devices.reversed().map { SessionExport.row(for: $0, jamf: jamf.state(for: $0), appleBusiness: appleBusinessState(for: $0)) }
+    }
+}
+
+/// Hands the app delegate a way to open the main window again.
+private struct ReopensMainWindow: ViewModifier {
+    let delegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            let open = openWindow
+            delegate.reopenMainWindow = { open(id: "main") }
+        }
     }
 }
 

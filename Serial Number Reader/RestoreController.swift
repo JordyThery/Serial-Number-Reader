@@ -99,6 +99,11 @@ final class RestoreController {
     nonisolated static let stoppedWaiting =
         "Apple Configurator finished, but the app stopped waiting before the device started up, so the restore isn’t confirmed. Check the device itself."
 
+    /// Stop Waiting while the device is still on USB in Recovery or DFU mode.
+    nonisolated static func stoppedWaitingInDeviceMode(_ mode: DeviceMode) -> String {
+        "Apple Configurator finished, but the app stopped waiting while the device was still in \(mode == .dfu ? "DFU" : "Recovery") mode, so the restore isn’t confirmed. Check the device; it may need to be restored again."
+    }
+
     /// The restore's last step runs: waiting for the device to start up.
     /// Stop Waiting (`stopWaiting`) is offered meanwhile.
     private(set) var isWaitingForDevice = false
@@ -155,8 +160,10 @@ final class RestoreController {
             return nil
         }
         refusal = nil
-        // The first restore asks whether the app may notify; later ones don't ask again.
-        notifications.askPermission()
+        // The first Restore or Revive asks whether the app may notify; later
+        // ones don't ask again. Not for the pretend iPhone: demo mode never
+        // asks for a real permission or posts a notification.
+        if !simulated { notifications.askPermission() }
         let stream = if simulated, let demo { demo.run(operation, ecid: ecid) } else { run(operation, ecid) }
         let demoNote: String? = simulated ? DeviceActionController.demoNote : nil
         let connection: String? = simulated ? "Demo" : nil
@@ -227,7 +234,11 @@ final class RestoreController {
                             throw Configurator.Failure(message: Self.stillInDeviceMode(mode))
                         }
                         confirmation = message
-                    case .stopped: confirmation = Self.stoppedWaiting
+                    case .stopped:
+                        // Still on USB in Recovery or DFU mode is said too: the
+                        // device may only be passing through, so not a failure.
+                        confirmation = returnWatch.deviceMode(ofECID: ecid, among: [.recovery, .dfu])
+                            .map(Self.stoppedWaitingInDeviceMode) ?? Self.stoppedWaiting
                     }
                 }
                 job?.state = .succeeded
@@ -238,7 +249,7 @@ final class RestoreController {
                                           note: note(confirmation), isWarning: confirmation != nil,
                                           service: "Apple Configurator", connection: connection,
                                           devices: devices, duration: elapsed())
-                notifyIfInBackground()
+                notifyIfInBackground(simulated: simulated)
             } catch {
                 job?.state = .failed(error.localizedDescription)
                 append("Failed: \(error.localizedDescription)")
@@ -248,15 +259,15 @@ final class RestoreController {
                                           note: note(error.localizedDescription), failed: true,
                                           service: "Apple Configurator", connection: connection,
                                           devices: devices, duration: elapsed())
-                notifyIfInBackground()
+                notifyIfInBackground(simulated: simulated)
             }
         }
     }
 
     /// A job that ended while the app wasn't in front: a notification, as
     /// the banner says it (decided by Jordy on 2026-12-14).
-    private func notifyIfInBackground() {
-        guard let job, job.state != .running, !notifications.isAppActive() else { return }
+    private func notifyIfInBackground(simulated: Bool) {
+        guard !simulated, let job, job.state != .running, !notifications.isAppActive() else { return }
         notifications.post(job.title, job.detailText)
     }
 
