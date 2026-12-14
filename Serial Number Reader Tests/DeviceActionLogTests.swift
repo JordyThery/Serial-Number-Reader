@@ -37,7 +37,8 @@ struct DeviceActionLogTests {
         #expect(log.entries.first?.detail == "Couldn’t put iPhone 16 (PLACEHOLDR02) into DFU mode over USB")
         #expect(log.entries.first?.note == "The command failed (exit 1).")
         #expect(log.entries.first?.isFailure == true)
-        #expect(actions.lastError == "The command failed (exit 1).")
+        // The log keeps the technical reason; the screen says it plainly, with a next step.
+        #expect(actions.lastError == USBErrorText.helperNoMessage)
     }
 
     @Test("A device that doesn't trust this Mac is a failed Enter Recovery")

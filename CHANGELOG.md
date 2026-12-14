@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.9.0 — 2026-12-14
+
+### New
+
+- A notification tells you when a Restore or Revive ends while Serial Number
+  Reader is in the background. The app asks for permission the first time
+  you start one.
+- The last step of a Restore says how long the app waits for the device to
+  start up, and has **Stop Waiting**, like the bar after Restart.
+
+### Changed
+
+- The **Identifiers** section, with the serial number, now comes directly
+  under Device, above the actions.
+- The window title shows the selected device’s model, with its serial number
+  (or its mode) below it.
+- Serial Number Reader has one main window. Closing it quits the app; during
+  a restore it asks first, and if you keep the restore running, the window
+  opens again.
+- The bars above the device details (restore progress, devices being waited
+  for) take at most 40% of the window and scroll beyond that, so the details
+  always keep room.
+- In Demo Mode, the note that real devices are hidden is at the top of the
+  device list.
+- The Copy, QR code and asset tag edit buttons are larger and easier to hit.
+- A green “back” result stays on screen while VoiceOver is on or its Dismiss
+  button has keyboard focus.
+- The Restart and Enter DFU confirmation for a running Mac and the Restore
+  confirmation have no default button: Return does nothing, Esc cancels. In
+  the Revive confirmation, Revive is the default button.
+- Errors from the USB connection are worded plainly and say what to try next.
+  The technical details stay in the activity log.
+
 ## 1.8.0 — 2026-12-14
 
 ### New

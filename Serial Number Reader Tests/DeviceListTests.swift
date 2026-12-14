@@ -117,5 +117,30 @@ struct DeviceListTests {
         let settings = TemporaryDefaults("device-list")
         defer { settings.remove() }
         #expect(settings.defaults !== UserDefaults.standard)
+        // In memory: nothing reaches the app's own settings, also not a
+        // whole-domain call.
+        // (The real settings are only read here, never written.)
+        settings.defaults.set("x", forKey: "test-settings-probe")
+        #expect(UserDefaults.standard.object(forKey: "test-settings-probe") == nil)
+        #expect(settings.defaults.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?.keys.sorted()
+                == ["test-settings-probe"])
+        settings.defaults.removePersistentDomain(forName: Bundle.main.bundleIdentifier ?? "")
+        #expect(settings.defaults.object(forKey: "test-settings-probe") == nil)
+    }
+
+    @Test("A test's settings read back what was just written, every time")
+    func testSettingsReadBack() {
+        let settings = TemporaryDefaults("read-back")
+        for n in 0..<1_000 {
+            let value = Data("list-\(n)".utf8)
+            settings.defaults.set(value, forKey: "list")
+            #expect(settings.defaults.data(forKey: "list") == value)
+        }
+        settings.defaults.set(true, forKey: "flag")
+        settings.defaults.set("id", forKey: "name")
+        #expect(settings.defaults.bool(forKey: "flag"))
+        #expect(settings.defaults.string(forKey: "name") == "id")
+        settings.remove()
+        #expect(settings.defaults.object(forKey: "list") == nil)
     }
 }

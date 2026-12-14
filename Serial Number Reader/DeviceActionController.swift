@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import JTKit
 import os
@@ -146,8 +147,13 @@ final class DeviceActionController {
     /// How long a green "back" result stays before it closes by itself.
     /// Orange and red results stay until dismissed: they ask for something.
     @ObservationIgnored var backResultLifetime: Duration = .seconds(10)
-    /// Results the pointer rests on: they don't close by themselves meanwhile.
+    /// Results the pointer rests on, or whose Dismiss button has keyboard
+    /// focus: they don't close by themselves meanwhile.
     @ObservationIgnored private(set) var heldWaits: Set<ReturnWait.ID> = []
+    /// While VoiceOver runs, a green result stays until dismissed: moving
+    /// to it and reading it can take longer than its few seconds
+    /// (decided by Jordy on 2026-12-14). Made up in tests.
+    @ObservationIgnored var isVoiceOverRunning: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
 
     /// One device the app is waiting for, or how that wait ended.
     struct ReturnWait: Identifiable, Equatable {
@@ -466,8 +472,9 @@ final class DeviceActionController {
             case .failed(let message):
                 // The message can hold a UDID or the device's reply: private.
                 logger.error("\(String(describing: action), privacy: .public) failed: \(message, privacy: .private)")
+                // The log keeps the technical line; the screen says it plainly, with a next step.
                 record(action, target, failed: true, note: note(message, simulated), simulated: simulated, duration: duration)
-                fail(message, for: target)
+                fail(USBErrorText.plain(message), for: target)
             case .trustRequired(let deviceID):
                 record(action, target, failed: true, note: note("The device doesn’t trust this Mac.", simulated),
                        simulated: simulated, duration: duration)
@@ -539,18 +546,20 @@ final class DeviceActionController {
     }
 
     /// A green result closes by itself after `backResultLifetime`, and not
-    /// while the pointer rests on it (`holdWait`).
+    /// while the pointer rests on it or its Dismiss button has keyboard
+    /// focus (`holdWait`), nor while VoiceOver runs.
     private func closeWhenSeen(_ id: ReturnWait.ID) async {
         try? await Task.sleep(for: backResultLifetime)
         // Ends as soon as the row is gone (dismissed, or replaced by a new action).
-        while heldWaits.contains(id), returnWaits.contains(where: { $0.id == id }) {
+        while heldWaits.contains(id) || isVoiceOverRunning(), returnWaits.contains(where: { $0.id == id }) {
             try? await Task.sleep(for: .milliseconds(500))
         }
         heldWaits.remove(id)
         returnWaits.removeAll { $0.id == id && $0.state == .back }
     }
 
-    /// The pointer rests on a result (true) or left it (false).
+    /// The pointer rests on a result or its Dismiss button has keyboard
+    /// focus (true), or neither any more (false).
     func holdWait(_ id: ReturnWait.ID, _ held: Bool) {
         if held { heldWaits.insert(id) } else { heldWaits.remove(id) }
     }

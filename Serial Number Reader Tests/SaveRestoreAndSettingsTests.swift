@@ -136,7 +136,7 @@ struct SaveRestoreAndSettingsTests {
 
     @Test("A demo switch left on in the test host's settings is emptied before it's read")
     func staleDemoSwitchIsEmptied() {
-        let settings = TemporaryDefaults("saves")
+        let settings = TemporaryDefaults("saves", onDisk: true)
         defer { settings.remove() }
         settings.defaults.set(true, forKey: "demoMode")
         let emptied = AppConnectionStore.emptiedDefaults(domain: settings.domain)
@@ -148,7 +148,7 @@ struct SaveRestoreAndSettingsTests {
 
     @Test("A test's settings stay out of ~/Library/Preferences, also a moment after they're removed")
     func temporarySettingsLeaveNoFile() async {
-        let settings = TemporaryDefaults("saves")
+        let settings = TemporaryDefaults("saves", onDisk: true)
         settings.defaults.set("x", forKey: "k")
         settings.defaults.synchronize()
         #expect(settings.defaults.string(forKey: "k") == "x")
