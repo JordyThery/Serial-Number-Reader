@@ -21,7 +21,8 @@ private struct DeviceReturnRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            icon
+            // The title says the same in words.
+            icon.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.headline)
@@ -29,7 +30,8 @@ private struct DeviceReturnRow: View {
                     Text(detail)
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .lineLimit(3)
+                        // A result says what to do next: never cut off.
+                        .lineLimit(wait.state == .waiting ? 3 : nil)
                         .textSelection(.enabled)
                 }
             }

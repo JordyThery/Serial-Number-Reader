@@ -77,6 +77,17 @@ final class DeviceActionController {
             }
         }
 
+        /// The button's name, e.g. for the spinner's VoiceOver label.
+        var title: String {
+            switch self {
+            case .reboot: "Restart"
+            case .dfu: "Enter DFU"
+            case .enterRecovery: "Enter Recovery"
+            case .bootNormal: "Boot to Normal"
+            case .removeTrust: "Remove Trust"
+            }
+        }
+
         /// What carried it out, as the activity log's service.
         var service: String { self == .removeTrust ? "Apple Configurator" : "USB" }
     }
@@ -123,6 +134,8 @@ final class DeviceActionController {
     private(set) var runningAction: Action?
     /// Last human-readable error, shown transiently in the UI.
     private(set) var lastError: String?
+    /// The device `lastError` is about: only its Actions section shows it.
+    private(set) var lastErrorTarget: Target?
     /// The devices the app is waiting for after Restart or Enter DFU, and
     /// how each wait ended until it's dismissed (the bar above the details).
     /// A wait holds nothing up: other actions run meanwhile.
@@ -252,17 +265,17 @@ final class DeviceActionController {
     /// Device menu already leave them out.
     private func simulator(for device: USBDevice, _ action: Action) -> (demo: DemoUSB?, allowed: Bool) {
         if let refusal = Self.modeRefusal(action, mode: device.mode) {
-            lastError = refusal
+            fail(refusal, for: Target(device))
             return (nil, false)
         }
         let isPretend = PretendIPhone.isPretend(device)
         if let demo, demo.isOn {
             if isPretend { return (demo, true) }
-            lastError = PretendIPhone.realDeviceRefusal
+            fail(PretendIPhone.realDeviceRefusal, for: Target(device))
             return (nil, false)
         }
         if isPretend {
-            lastError = PretendIPhone.refusal
+            fail(PretendIPhone.refusal, for: Target(device))
             return (nil, false)
         }
         return (nil, true)
@@ -301,7 +314,7 @@ final class DeviceActionController {
         }
         // The same check as the dimmed buttons, once more before the password is asked.
         if case .failure(let refusal) = hardware.usbCPort(forEntryID: device.id) {
-            lastError = refusal.message
+            fail(refusal.message, for: Target(device))
             return
         }
         let hardware = hardware
@@ -316,11 +329,11 @@ final class DeviceActionController {
     func enterRecovery(device: USBDevice) {
         // Before the identifier checks below, so the mode's reason is shown.
         if let refusal = Self.modeRefusal(.enterRecovery, mode: device.mode) {
-            lastError = refusal
+            fail(refusal, for: Target(device))
             return
         }
         guard let udid = device.udid else {
-            lastError = Self.noUDID
+            fail(Self.noUDID, for: Target(device))
             return
         }
         let route = simulator(for: device, .enterRecovery)
@@ -358,11 +371,11 @@ final class DeviceActionController {
     func removeTrust(device: USBDevice, onSuccess: @escaping @MainActor () -> Void) {
         // Before the identifier checks below, so the mode's reason is shown.
         if let refusal = Self.modeRefusal(.removeTrust, mode: device.mode) {
-            lastError = refusal
+            fail(refusal, for: Target(device))
             return
         }
         guard let ecid = device.configuratorECID else {
-            lastError = "This device’s ECID is unknown, so its trust can’t be removed here."
+            fail("This device’s ECID is unknown, so its trust can’t be removed here.", for: Target(device))
             return
         }
         let route = simulator(for: device, .removeTrust)
@@ -411,11 +424,12 @@ final class DeviceActionController {
                          work: @escaping @MainActor () async -> Outcome) -> Task<Void, Never>? {
         guard runningAction == nil else { return nil }
         if restore?.isRunning == true {
-            lastError = Self.restoreRunning
+            fail(Self.restoreRunning, for: target)
             return nil
         }
         runningAction = action
         lastError = nil
+        lastErrorTarget = nil
         trustRequiredDeviceID = nil
         // A new action on a device replaces its earlier result in the bar.
         removeWaits { $0.state != .waiting && $0.target.isSameDevice(as: target) }
@@ -447,15 +461,18 @@ final class DeviceActionController {
             case .done:
                 record(action, target, failed: false, note: note(nil, simulated), simulated: simulated, duration: duration)
                 onSuccess?()
+                // Nothing else on screen says it went out.
+                VoiceOver.announce(action.summary(target.name, failed: false))
             case .failed(let message):
                 // The message can hold a UDID or the device's reply: private.
                 logger.error("\(String(describing: action), privacy: .public) failed: \(message, privacy: .private)")
                 record(action, target, failed: true, note: note(message, simulated), simulated: simulated, duration: duration)
-                lastError = message
+                fail(message, for: target)
             case .trustRequired(let deviceID):
                 record(action, target, failed: true, note: note("The device doesn’t trust this Mac.", simulated),
                        simulated: simulated, duration: duration)
                 trustRequiredDeviceID = deviceID
+                VoiceOver.announce(Self.trustRequiredText, important: true)
             case .cancelled, .replyMissed:
                 break
             }
@@ -464,6 +481,16 @@ final class DeviceActionController {
         currentTask = task
         return task
     }
+
+    /// Shows `message` under `target`'s actions, and says it to VoiceOver.
+    private func fail(_ message: String, for target: Target) {
+        lastError = message
+        lastErrorTarget = target
+        VoiceOver.announce(message, important: true)
+    }
+
+    /// The first line of the detail view's trust guidance.
+    nonisolated static let trustRequiredText = "On iOS 27 and later, Enter Recovery only works from a Mac this device trusts."
 
     /// The last green result's closing, so tests can wait for it.
     @ObservationIgnored private(set) var closingTask: Task<Void, Never>?
@@ -600,15 +627,20 @@ final class DeviceActionController {
             return .failure(refusal)
         }
         // Only the forms the root side accepts; nothing else reaches the shell.
-        guard PrivilegedVDM.parse(arguments) != nil else { return .failure("Unknown arguments.") }
+        guard let parsed = PrivilegedVDM.parse(arguments) else { return .failure("Unknown arguments.") }
         guard let executablePath = Bundle.main.executablePath else { return .failure(unverifiedApp) }
         if let refusal = signatureRefusal(executable: executablePath, bundle: Bundle.main.bundleURL) {
             return .failure(refusal)
         }
         // Quote for the embedded shell command inside the AppleScript string.
         let shellCommand = ([executablePath] + arguments).map(shellQuoted).joined(separator: " ")
+        // Without a prompt the system asks on behalf of "osascript" and says
+        // nothing about why. A constant sentence: nothing from outside goes in.
+        let prompt = parsed.action == "dfu"
+            ? "Serial Number Reader needs an administrator password to put the selected device into DFU mode over its USB-C port."
+            : "Serial Number Reader needs an administrator password to restart the selected device over its USB-C port."
         let appleScriptSource = """
-        do shell script "\(escapedForAppleScript(shellCommand))" with administrator privileges
+        do shell script "\(escapedForAppleScript(shellCommand))" with prompt "\(prompt)" with administrator privileges
         """
         do {
             let result = try ProcessOutput.run(URL(fileURLWithPath: "/usr/bin/osascript"), ["-e", appleScriptSource])

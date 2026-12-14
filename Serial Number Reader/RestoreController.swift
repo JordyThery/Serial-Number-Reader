@@ -321,14 +321,27 @@ nonisolated enum FirmwareSigning {
     /// signed release, so demo mode never asks ipsw.me.
     static let demoLatest = Firmware(version: "26.0", build: "23A0042", signed: true)
 
-    /// Whether a specific build is signed for the model; nil when unknown.
+    /// A specific build's signing status, as far as ipsw.me knows it.
+    enum Status: Equatable, Sendable {
+        case signed
+        case notSigned
+        /// ipsw.me doesn't list the build (a beta, for one).
+        case notListed
+        /// ipsw.me couldn't be asked: offline, a timeout, a server error.
+        case notChecked
+    }
+
+    /// Whether a specific build is signed for the model.
     /// - Parameter pretendDevice: the pretend iPhone (demo mode): no lookup, signed.
-    static func isSigned(productType: String, build: String, pretendDevice: Bool = false) async -> Bool? {
-        if pretendDevice { return true }
-        guard let url = URL(string: "https://api.ipsw.me/v4/ipsw/\(productType)/\(build)") else { return nil }
+    static func isSigned(productType: String, build: String, pretendDevice: Bool = false) async -> Status {
+        if pretendDevice { return .signed }
+        guard let url = URL(string: "https://api.ipsw.me/v4/ipsw/\(productType)/\(build)") else { return .notChecked }
         struct Response: Decodable { let signed: Bool }
-        guard let response: Response = await fetch(url) else { return nil }
-        return response.signed
+        switch await answer(url) as Answer<Response> {
+        case .value(let response): return response.signed ? .signed : .notSigned
+        case .notFound: return .notListed
+        case .unreachable: return .notChecked
+        }
     }
 
     /// The newest signed release for the model; nil when unknown.
@@ -347,14 +360,29 @@ nonisolated enum FirmwareSigning {
     }
 
     private static func fetch<T: Decodable>(_ url: URL) async -> T? {
+        if case .value(let value) = await answer(url) as Answer<T> { return value }
+        return nil
+    }
+
+    private enum Answer<T> {
+        case value(T)
+        /// HTTP 404: ipsw.me doesn't list it.
+        case notFound
+        /// Anything else that isn't an answer.
+        case unreachable
+    }
+
+    private static func answer<T: Decodable>(_ url: URL) async -> Answer<T> {
         // Under tests (the unit-test host, a sandbox run) no public lookups:
         // the answer is "unknown".
-        guard !TestRun.isActive else { return nil }
+        guard !TestRun.isActive else { return .unreachable }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200
-        else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
+              let status = (response as? HTTPURLResponse)?.statusCode
+        else { return .unreachable }
+        if status == 404 { return .notFound }
+        guard status == 200, let value = try? JSONDecoder().decode(T.self, from: data) else { return .unreachable }
+        return .value(value)
     }
 }

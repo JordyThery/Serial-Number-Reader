@@ -292,6 +292,10 @@ final class DemoSmokeUITests: JTKitUITestCase {
     func test16RemoveTrust() {
         selectPretendIPhone()
         tap(button("Remove Trust"), timeout: 10)
+        // It asks first: the pairing can't be put back from here.
+        let alert = app.sheets.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "Remove Trust didn't ask first")
+        tap(alert.buttons["Remove Trust"], timeout: 10)
         XCTAssertTrue(button("Remove Trust").waitForNonExistence(timeout: 10), "Remove Trust is still offered")
     }
 

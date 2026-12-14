@@ -127,7 +127,7 @@ struct SaveRestoreAndSettingsTests {
     @Test("The pretend iPhone's Restore sheet asks ipsw.me nothing")
     func pretendFirmwareIsLocal() async {
         #expect(await FirmwareSigning.latestSigned(productType: "iPhone17,3", pretendDevice: true) == FirmwareSigning.demoLatest)
-        #expect(await FirmwareSigning.isSigned(productType: "iPhone17,3", build: "23A0042", pretendDevice: true) == true)
+        #expect(await FirmwareSigning.isSigned(productType: "iPhone17,3", build: "23A0042", pretendDevice: true) == .signed)
         // Under tests a real model gets "unknown" without a lookup either.
         #expect(await FirmwareSigning.latestSigned(productType: "iPhone17,3") == nil)
     }

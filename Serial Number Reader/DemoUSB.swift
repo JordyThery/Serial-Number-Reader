@@ -113,6 +113,11 @@ final class DemoUSB {
         devices.removeAll { !$0.isConnected }
     }
 
+    /// Undo of a removal: the row back at its place.
+    func putBack(_ device: USBDevice, at index: Int) {
+        devices.insert(device, at: min(index, devices.count))
+    }
+
     // MARK: Actions
 
     /// Restart: it goes away and comes back in the same mode (from DFU: booted).

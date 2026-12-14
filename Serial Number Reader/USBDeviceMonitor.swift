@@ -393,15 +393,50 @@ final class USBDeviceMonitor {
     // MARK: - Cached entries
 
     /// Removes a cached (disconnected) entry. Connected devices can't be
-    /// removed — they would immediately reappear.
-    func removeFromList(_ id: USBDevice.ID) {
+    /// removed — they would immediately reappear. With `undoManager`,
+    /// Edit › Undo puts it back: it may be the only record of that device.
+    func removeFromList(_ id: USBDevice.ID, undoManager: UndoManager? = nil) {
+        registerUndo(removing: { $0.id == id && !$0.isConnected }, "Remove from List", undoManager)
         if let demo, demo.isOn { return demo.removeFromList(id) }
         realDevices.removeAll { $0.id == id && !$0.isConnected }
     }
 
-    func clearDisconnected() {
+    func clearDisconnected(undoManager: UndoManager? = nil) {
+        registerUndo(removing: { !$0.isConnected }, "Clear Disconnected", undoManager)
         if let demo, demo.isOn { return demo.clearDisconnected() }
         realDevices.removeAll { !$0.isConnected }
+    }
+
+    /// Before rows are removed: lets `undoManager` put them back at their places.
+    private func registerUndo(removing shouldRemove: (USBDevice) -> Bool, _ actionName: String,
+                              _ undoManager: UndoManager?) {
+        let removed = devices.enumerated().filter { shouldRemove($0.element) }
+            .map { RemovedRow(index: $0.offset, device: $0.element) }
+        guard let undoManager, !removed.isEmpty else { return }
+        let inDemo = demo?.isOn == true
+        undoManager.registerUndo(withTarget: self) { monitor in
+            // Undo runs on the main thread.
+            MainActor.assumeIsolated { monitor.putBack(removed, inDemo: inDemo) }
+        }
+        undoManager.setActionName(actionName)
+    }
+
+    struct RemovedRow: Sendable {
+        let index: Int
+        let device: USBDevice
+    }
+
+    /// Undo of Remove from List and Clear Disconnected: the rows back where
+    /// they were. Not into the other list once demo mode was switched.
+    private func putBack(_ rows: [RemovedRow], inDemo: Bool) {
+        guard (demo?.isOn == true) == inDemo else { return }
+        for row in rows where !devices.contains(where: { $0.id == row.device.id }) {
+            if let demo, inDemo {
+                demo.putBack(row.device, at: row.index)
+            } else {
+                realDevices.insert(row.device, at: min(row.index, realDevices.count))
+            }
+        }
     }
 
     var hasDisconnectedDevices: Bool {

@@ -102,7 +102,8 @@ struct SerialNumberReaderApp: App {
                     .disabled(SessionExport.serials(sessionRows).isEmpty)
                 Divider()
                 // The toolbar button's command, also in the menu bar.
-                Button("Clear Disconnected") { monitor.clearDisconnected() }
+                // The window's undo manager, as the toolbar button's: Edit › Undo puts the rows back.
+                Button("Clear Disconnected") { monitor.clearDisconnected(undoManager: NSApp.keyWindow?.undoManager) }
                     .disabled(!monitor.hasDisconnectedDevices)
             }
         }

@@ -41,6 +41,11 @@ struct DeviceDetailView: View {
     /// Restart or Enter DFU asked for a running Mac, waiting for the
     /// confirmation (from the buttons and the Device menu alike).
     @State private var pendingMacPowerAction: RunningMacPowerAction?
+    /// Remove Trust asked for, waiting for the confirmation: it can't be
+    /// undone from here (from the button and the Device menu alike).
+    @State private var confirmingRemoveTrust = false
+    /// Edit › Undo puts a removed row back.
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         Form {
@@ -98,6 +103,12 @@ struct DeviceDetailView: View {
         } message: { action in
             Text(action.message(for: device))
         }
+        .alert("Remove Trust for \(device.modelDisplayName)?", isPresented: $confirmingRemoveTrust) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove Trust", role: .destructive) { removeTrust() }
+        } message: {
+            Text("The pairing is removed on this Mac and on the device. To use Enter Recovery again on iOS 27 and later, unlock the device, tap Trust and enter its passcode.")
+        }
         // Which USB-C port the device is on, read again every few seconds:
         // a port that reported no connection a moment ago may now (the
         // check runs again before the password, and again as root).
@@ -117,7 +128,8 @@ struct DeviceDetailView: View {
     /// isn't shown or is dimmed, and for every device action while the
     /// Restore or Revive sheet is open.
     private var menuActions: DeviceMenuActions {
-        let can = availability(sheetOpen: showingRestore || showingRevive || pendingMacPowerAction != nil)
+        let can = availability(sheetOpen: showingRestore || showingRevive || pendingMacPowerAction != nil
+                               || confirmingRemoveTrust)
         let deviceID = device.id
         return DeviceMenuActions(
             enterRecovery: can.enterRecovery ? { actions.enterRecovery(device: device) } : nil,
@@ -126,10 +138,16 @@ struct DeviceDetailView: View {
             enterDFU: can.enterDFU ? { request(.enterDFU) } : nil,
             restore: can.restore ? { showingRestore = true } : nil,
             revive: can.restore ? { showingRevive = true } : nil,
-            removeTrust: can.removeTrust ? { actions.removeTrust(device: device) { monitor.markUntrusted(deviceID: deviceID) } } : nil,
+            removeTrust: can.removeTrust ? { confirmingRemoveTrust = true } : nil,
             retryLookup: can.retryLookup ? { retryLookups() } : nil,
-            removeFromList: can.removeFromList ? { monitor.removeFromList(deviceID) } : nil
+            removeFromList: can.removeFromList ? { monitor.removeFromList(deviceID, undoManager: undoManager) } : nil
         )
+    }
+
+    /// Remove Trust, once confirmed.
+    private func removeTrust() {
+        let deviceID = device.id
+        actions.removeTrust(device: device) { monitor.markUntrusted(deviceID: deviceID) }
     }
 
     /// Restart or Enter DFU from a button or the Device menu: a running Mac
@@ -280,8 +298,7 @@ struct DeviceDetailView: View {
 
                 if offers.removeTrust {
                     Button {
-                        let deviceID = device.id
-                        actions.removeTrust(device: device) { monitor.markUntrusted(deviceID: deviceID) }
+                        confirmingRemoveTrust = true
                     } label: {
                         Label("Remove Trust", systemImage: "lock.open.trianglebadge.exclamationmark")
                     }
@@ -291,8 +308,9 @@ struct DeviceDetailView: View {
                           : Configurator.notInstalledHelp)
                 }
 
-                if actions.runningAction != nil {
+                if let running = actions.runningAction {
                     ProgressView().controlSize(.small)
+                        .accessibilityLabel("\(running.title) in progress")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -306,7 +324,8 @@ struct DeviceDetailView: View {
                 macDFUTips
             }
 
-            if let error = actions.lastError {
+            // Only on the device it is about, not on whichever one is selected.
+            if let error = actions.lastError, actions.lastErrorTarget?.isSameDevice(as: .init(device)) == true {
                 TintedLabel(error, systemImage: "xmark.octagon.fill", tint: .red)
                     .font(.caption)
             }
@@ -346,8 +365,7 @@ struct DeviceDetailView: View {
     /// this Mac (iOS 27 and later).
     private var trustGuidance: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("On iOS 27 and later, Enter Recovery only works from a Mac this device trusts.",
-                  systemImage: "lock.shield")
+            Label(DeviceActionController.trustRequiredText, systemImage: "lock.shield")
                 .font(.callout.weight(.semibold))
             Text("Unlock the device, tap Trust and enter its passcode, then click Enter Recovery again. Or enter Recovery mode with the buttons:")
                 .font(.callout)
@@ -739,7 +757,10 @@ struct DeviceDetailView: View {
                 }
             }
             Spacer()
-            retryButton
+            // Hidden while the asset tag is edited, as Device › Retry Lookup is dimmed.
+            if !editingAssetTag {
+                retryButton
+            }
         }
     }
 
@@ -815,6 +836,11 @@ struct AssetTagRow: View {
                 }
             }
         }
+        // Rebuilt while the editor is open (the record was read again): start
+        // from the saved tag, never from an empty field that would clear it.
+        .onAppear {
+            if isEditing { draft = record.assetTag ?? "" }
+        }
 
         if let errorMessage {
             TintedLabel(errorMessage, systemImage: "xmark.octagon.fill", tint: .red)
@@ -829,11 +855,26 @@ struct AssetTagRow: View {
         Task {
             if let error = await jamf.saveAssetTag(draft, record: record, for: device) {
                 errorMessage = error
+                VoiceOver.announce(error, important: true)
             } else {
                 isEditing = false
+                VoiceOver.announce("Asset tag saved")
             }
             saving = false
         }
+    }
+}
+
+// MARK: - Announcements
+
+/// Speaks a result that appears without focus moving to it (an action's
+/// outcome, a save, a device arriving), in the words the screen shows.
+enum VoiceOver {
+    /// `important`: a failure, spoken before anything queued.
+    static func announce(_ text: String, important: Bool = false) {
+        var announcement = AttributedString(text)
+        announcement.accessibilitySpeechAnnouncementPriority = important ? .high : .default
+        AccessibilityNotification.Announcement(announcement).post()
     }
 }
 
@@ -885,6 +926,7 @@ struct CopyableRow: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(value, forType: .string)
                     copied = true
+                    VoiceOver.announce("Copied \(label)")
                     Task {
                         try? await Task.sleep(for: .seconds(1.5))
                         copied = false
@@ -1065,7 +1107,9 @@ nonisolated struct DeviceActionAvailability: Equatable {
         case .found, .notInOrganization, .failed: true
         case .notConfigured, .incomplete, .unavailable, .loading, nil: false
         }
-        retryLookup = jamfRetry || appleRetry
+        // Not while the asset tag editor is open: the lookup rebuilds the
+        // row and would reopen the editor empty, and saving that clears the tag.
+        retryLookup = (jamfRetry || appleRetry) && !editingAssetTag
         removeFromList = !device.isConnected && !editingAssetTag
     }
 
