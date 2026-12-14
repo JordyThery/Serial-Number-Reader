@@ -24,6 +24,9 @@ What this app is waiting for from Apple, Jamf or Microsoft, or must recheck. Che
   - Restart: the Mac restarted at once and came back in Running mode with the same ECID; green.
   - Enter DFU: worked on every USB-C port tried, not only the port Apple's DFU instructions name; "Debug USB" appeared well within the 30 seconds; Apple Configurator gave it the same ECID; green.
   - The Device menu shows the same confirmation as the buttons, and works.
+- **One row per Mac across Running and DFU mode (checked by Jordy, 2026-12-14, app 1.8.0 in development):** the same MacBook Air, with Apple Configurator installed:
+  - Enter DFU: the bar said the Mac "is in DFU mode", green; the list kept one row for it, in DFU mode, with the serial number carried over from Running mode and the DFU Mode note saying where it came from; the selection stayed on the Mac.
+  - Restart from DFU: back to one Running row for the Mac.
 
 ## Open hardware checks
 
