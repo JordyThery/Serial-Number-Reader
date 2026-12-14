@@ -16,8 +16,8 @@
   under Device, above the actions.
 - The window title shows the selected device’s model, with its serial number
   (or its mode) below it.
-- Serial Number Reader has one main window. Closing it quits the app; during a
-  restore, it asks first.
+- Serial Number Reader has one main window.
+- Closing the window now quits the app. During a restore, it asks first.
 - The bars above the device details (restore progress, devices being waited
   for) take at most 40% of the window and scroll beyond that, so the details
   always keep room.

@@ -128,23 +128,65 @@ struct PowerActionSafetyTests {
         #expect(result.errors.count == 262_144)
     }
 
-    @Test("Blocking work runs off Swift's shared threads and hands back its result or error")
+    @Test("Blocking work runs side by side, more jobs than the Mac has cores, and hands back its result or error")
     func blockingWork() async throws {
-        // More waits than a Mac has cores, at once: they don't hold each other up.
-        let started = ContinuousClock.now
-        try await withThrowingTaskGroup(of: Int.self) { group in
-            for index in 0..<32 {
+        // Each job waits until all of them have started: that only happens
+        // when they run side by side. Run one after another, the first would
+        // wait for the others for ever; the 30-second limit ends the test
+        // then. How busy the Mac is changes how soon they all arrive, never
+        // whether they do, so no time limit on the jobs themselves.
+        let count = 32
+        let meeting = MeetingPoint(expected: count)
+        var indexes: [Int] = []
+        var allMet = true
+        await withTaskGroup(of: (Int, Bool).self) { group in
+            for index in 0..<count {
                 group.addTask {
-                    await BlockingWork.run { Thread.sleep(forTimeInterval: 0.2); return index }
+                    await BlockingWork.run { (index, meeting.arriveAndWait(until: .now.addingTimeInterval(30))) }
                 }
             }
-            var sum = 0
-            for try await value in group { sum += value }
-            #expect(sum == (0..<32).reduce(0, +))
+            for await (index, met) in group {
+                indexes.append(index)
+                allMet = allMet && met
+            }
         }
-        #expect(started.duration(to: .now) < .seconds(3))
+        #expect(indexes.sorted() == Array(0..<count))
+        #expect(allMet, "Not all \(count) jobs were running at the same time")
         await #expect(throws: Configurator.Failure.self) {
             try await BlockingWork.run { () throws -> Int in throw Configurator.Failure(message: "no") }
+        }
+    }
+
+    @Test("The meeting point tells jobs run one after another apart: the test above can fail")
+    func meetingPointCatchesSerialWork() async {
+        let meeting = MeetingPoint(expected: 2)
+        let serial = DispatchQueue(label: "be.jordythery.SerialNumberReader.tests.serial")
+        let first: Bool = await withCheckedContinuation { continuation in
+            serial.async { continuation.resume(returning: meeting.arriveAndWait(until: .now.addingTimeInterval(0.2))) }
+            serial.async { _ = meeting.arriveAndWait(until: .now.addingTimeInterval(0.2)) }
+        }
+        #expect(!first)
+    }
+
+    /// Where the blocking-work jobs wait for each other. No job leaves
+    /// before all have arrived, so all arriving means all ran at once.
+    private nonisolated final class MeetingPoint: @unchecked Sendable {
+        private let condition = NSCondition()
+        private let expected: Int
+        private var arrived = 0
+
+        init(expected: Int) { self.expected = expected }
+
+        /// True once all have arrived; false when `deadline` passed first.
+        func arriveAndWait(until deadline: Date) -> Bool {
+            condition.lock()
+            defer { condition.unlock() }
+            arrived += 1
+            condition.broadcast()
+            while arrived < expected {
+                if !condition.wait(until: deadline) { return arrived >= expected }
+            }
+            return true
         }
     }
 }
