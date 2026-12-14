@@ -32,6 +32,19 @@ nonisolated struct DeviceReturnExpectation: Equatable, Sendable {
         return seconds == 1 ? "1 second" : "\(seconds) seconds"
     }
 
+    /// The bar once the device is there: "is in DFU mode" after Enter DFU
+    /// (it wasn't in DFU mode before, so it isn't "back"), "is back in
+    /// Recovery mode" or "is back" after Restart or Restore.
+    var arrivedText: String { modes == [.dfu] ? "is in DFU mode" : "is back\(modeText)" }
+
+    /// The waiting text's end: "to appear in DFU mode" after Enter DFU,
+    /// "to come back…" otherwise.
+    var awaitedText: String { modes == [.dfu] ? "to appear in DFU mode" : "to come back\(modeText)" }
+
+    /// The bar's title when it didn't come: "didn’t appear in DFU mode" after
+    /// Enter DFU, "didn’t come back" otherwise.
+    var missedText: String { modes == [.dfu] ? "didn’t appear in DFU mode" : "didn’t come back" }
+
     /// "in DFU mode", "in Recovery mode", or nothing for a device starting up.
     var modeText: String {
         if modes == [.dfu] { return " in DFU mode" }
@@ -182,7 +195,7 @@ extension DeviceReturnExpectation {
     /// a Mac in DFU mode appears as Debug USB (seen 2026-12-14).
     nonisolated static func dfu(of device: USBDevice, timeout: Duration = .seconds(30)) -> Self {
         Self(ecid: device.normalizedECID, previousID: device.id, modes: [.dfu], timeout: timeout,
-             notBackMessage: "The device didn’t come back in DFU mode within \(words(timeout)). Check the device; it may have restarted instead.",
+             notBackMessage: "The device didn’t appear in DFU mode within \(words(timeout)). Check the device; it may have restarted instead.",
              locationID: device.mode == .running ? device.locationID : nil)
     }
 

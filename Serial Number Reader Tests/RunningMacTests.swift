@@ -327,9 +327,7 @@ struct RunningMacTests {
             }
         }
         let info = DeviceDetailView.noActionsText(for: try running())
-        #expect(info.contains("macOS Recovery"))
-        #expect(info.contains("restarted or put into DFU mode"))
-        #expect(info.contains("USB-C port"))
+        #expect(info == "Restart and Enter DFU need the Mac’s own USB-C port, connected directly to this Mac, and an administrator password. The Mac restarts at once, without shutting down.")
     }
 
     // MARK: Demo mode
@@ -354,5 +352,96 @@ struct RunningMacTests {
         // The pretend iPhone is still a booted iPhone with its actions.
         let pretend = try #require(monitor.devices.first)
         #expect(pretend.mode == .normal && DeviceActionAvailability.Offers(device: pretend).restart)
+    }
+
+    // MARK: One Mac changing mode (matched by ECID)
+
+    /// The Mac in DFU mode as it appears: Debug USB, no identifiers, at the
+    /// running Mac's USB location.
+    private func debugUSB(id: UInt64 = 0x1000_5890) throws -> USBDevice {
+        try #require(USBDeviceMonitor.device(entryID: id, productID: 0x1881, productName: "Debug USB", serialString: nil,
+                                             registryECID: nil, deviceVersion: nil, locationID: 0x0010_0000))
+    }
+
+    /// What Apple Configurator lists for that DFU device (made-up values).
+    private func configuratorDFU(ecid: String = "0x1A2B3C4D5E6F80") -> ConfiguratorDevice {
+        ConfiguratorDevice(ecid: ecid, udid: nil, deviceType: "Mac15,12", locationID: 0x0010_0000)
+    }
+
+    /// Waits up to five seconds for `condition` (Configurator is asked in the background).
+    private func eventually(_ condition: () -> Bool) async {
+        for _ in 0..<100 where !condition() { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    @Test("Enter DFU: a DFU device Apple Configurator gives the running Mac's ECID is that Mac: its serial carries over, one row stays")
+    func runningToDFUMerges() async throws {
+        let trap = TrapHardware()
+        trap.configuratorDevices = [configuratorDFU()]
+        let monitor = USBDeviceMonitor(hardware: trap)
+        let mac = try running()
+        monitor.add(mac)
+        monitor.markDisconnected(entryID: mac.id)
+        let dfu = try debugUSB()
+        monitor.add(dfu)
+        await eventually { monitor.devices.count == 1 }
+
+        #expect(monitor.devices.map(\.id) == [dfu.id], "the running row is removed, not kept as Disconnected")
+        let merged = try #require(monitor.devices.first)
+        #expect(merged.mode == .dfu)
+        #expect(merged.serialNumber == Self.serial)
+        #expect(merged.serialFromEarlierMode == Self.serial)
+        #expect(merged.identityKey == Self.serial)
+        // Looked up by that serial (as a computer), never by a UDID Jamf doesn't keep for a Mac.
+        #expect(merged.jamfQuery == .serialNumber(Self.serial))
+        #expect(merged.computerLookup == .always)
+        #expect(DeviceDetailView.carriedSerialNote(for: merged).contains("came from the Mac before it entered DFU mode"))
+        // The selection follows the Mac to its new row.
+        #expect(monitor.replacements[mac.id] == dfu.id)
+        #expect(DeviceSelection.next(selected: mac.id, old: [dfu.id, mac.id], new: [dfu.id],
+                                     replacements: monitor.replacements) == dfu.id)
+    }
+
+    @Test("Restart from DFU: the running Mac with the DFU device's ECID replaces the DFU row")
+    func dfuToRunningMerges() async throws {
+        let trap = TrapHardware()
+        let monitor = USBDeviceMonitor(hardware: trap)
+        var dfu = try debugUSB()
+        dfu.configurator = configuratorDFU()
+        monitor.add(dfu)
+        monitor.markDisconnected(entryID: dfu.id)
+        let mac = try running()
+        monitor.add(mac)
+
+        #expect(monitor.devices.map(\.id) == [mac.id], "the DFU row is removed, not kept as Disconnected")
+        #expect(monitor.devices.first?.mode == .running)
+        #expect(monitor.devices.first?.serialNumber == Self.serial)
+        #expect(monitor.replacements[dfu.id] == mac.id)
+    }
+
+    @Test("Without an ECID match nothing merges: no serial is carried over, both rows stay")
+    func noECIDMatchKeepsBoth() async throws {
+        // Configurator gives the DFU device another ECID.
+        let trap = TrapHardware()
+        trap.configuratorDevices = [configuratorDFU(ecid: "0x00F0E0D0C0B0A090")]
+        let monitor = USBDeviceMonitor(hardware: trap)
+        let mac = try running()
+        monitor.add(mac)
+        monitor.markDisconnected(entryID: mac.id)
+        let dfu = try debugUSB()
+        monitor.add(dfu)
+        await eventually { monitor.devices.first?.configurator != nil }
+        #expect(monitor.devices.first?.configurator != nil)
+        #expect(monitor.devices.map(\.id) == [dfu.id, mac.id])
+        #expect(monitor.devices.first?.serialFromEarlierMode == nil)
+        #expect(monitor.devices.first?.serialNumber == nil)
+        #expect(monitor.replacements.isEmpty)
+
+        // Configurator doesn't identify it (no ECID at all): the same.
+        let unidentified = USBDeviceMonitor(hardware: TrapHardware())
+        unidentified.add(mac)
+        unidentified.markDisconnected(entryID: mac.id)
+        unidentified.add(dfu)
+        #expect(unidentified.devices.map(\.id) == [dfu.id, mac.id])
+        #expect(unidentified.devices.first?.serialNumber == nil)
     }
 }

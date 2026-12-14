@@ -72,7 +72,7 @@ final class DeviceActionController {
         func notBackSummary(_ device: String) -> String {
             switch self {
             case .reboot: "Sent Restart to \(device), but it didn’t come back on USB"
-            case .dfu: "Sent Enter DFU to \(device), but it didn’t come back in DFU mode"
+            case .dfu: "Sent Enter DFU to \(device), but it didn’t appear in DFU mode"
             default: summary(device, failed: true)
             }
         }
@@ -156,9 +156,9 @@ final class DeviceActionController {
         let simulated: Bool
         var state: State = .waiting
 
-        /// "Waiting up to 30 seconds for iPhone 16 to come back in DFU mode".
+        /// "Waiting up to 30 seconds for iPhone 16 to appear in DFU mode".
         var waitingText: String {
-            "Waiting up to \(expectation.timeoutText) for \(target.name) to come back\(expectation.modeText)"
+            "Waiting up to \(expectation.timeoutText) for \(target.name) \(expectation.awaitedText)"
         }
     }
     /// The device that refused Enter Recovery because it doesn't trust this

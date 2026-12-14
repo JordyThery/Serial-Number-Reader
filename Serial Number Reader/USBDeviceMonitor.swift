@@ -27,6 +27,11 @@ final class USBDeviceMonitor {
     /// The real devices; always empty in demo mode.
     private var realDevices: [USBDevice] = []
 
+    /// Rows removed because the same device came back as another row in
+    /// another mode (`mergeModeChange`): old row → new row, so a selected
+    /// row's selection moves to the new one.
+    @ObservationIgnored private(set) var replacements: [USBDevice.ID: USBDevice.ID] = [:]
+
     /// Whether IOKit is being watched (never in demo mode).
     var isWatchingUSB: Bool { notifyPort != nil }
 
@@ -221,7 +226,41 @@ final class USBDeviceMonitor {
             if device.mode == .dfu {
                 identifyWithConfigurator(deviceID: device.id)
             }
+            mergeModeChange(of: device.id)
         }
+    }
+
+    /// A running Mac and a DFU device with the same ECID are one Mac that
+    /// changed mode (Enter DFU, or Restart from DFU): the earlier row is
+    /// removed instead of staying as Disconnected, and a DFU row takes the
+    /// serial number the running Mac reported (DFU mode shows none). Only on
+    /// an ECID match: a DFU device without one keeps its own row, and no
+    /// serial is carried over. Called when a row arrives and when Apple
+    /// Configurator gives a DFU row its ECID.
+    func mergeModeChange(of deviceID: USBDevice.ID) {
+        guard let index = realDevices.firstIndex(where: { $0.id == deviceID }),
+              let ecid = realDevices[index].normalizedECID
+        else { return }
+        let earlierMode: DeviceMode
+        switch realDevices[index].mode {
+        case .dfu: earlierMode = .running
+        case .running: earlierMode = .dfu
+        case .normal, .recovery, .restoring: return
+        }
+        let earlier = realDevices.filter {
+            $0.id != deviceID && $0.mode == earlierMode && $0.normalizedECID == ecid
+        }
+        guard !earlier.isEmpty else { return }
+        if realDevices[index].mode == .dfu, realDevices[index].serialNumber == nil,
+           let serial = earlier.lazy.compactMap(\.serialNumber).first {
+            realDevices[index].serialFromEarlierMode = serial
+        }
+        if realDevices[index].modelInfo == nil {
+            realDevices[index].modelInfo = earlier.lazy.compactMap(\.modelInfo).first
+        }
+        let earlierIDs = Set(earlier.map(\.id))
+        for id in earlierIDs { replacements[id] = deviceID }
+        realDevices.removeAll { earlierIDs.contains($0.id) }
     }
 
     /// A real device was unplugged (from IOKit, or a test). The entry stays
@@ -302,6 +341,7 @@ final class USBDeviceMonitor {
                 let listed = (try? await BlockingWork.run { try hardware.listConfiguratorDevices() }) ?? []
                 if let match = Self.configuratorMatch(in: listed, locationID: device.locationID, ecid: device.ecid) {
                     apply(match, toDeviceID: deviceID)
+                    mergeModeChange(of: deviceID)
                     return
                 }
             }

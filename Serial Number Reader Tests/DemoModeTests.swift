@@ -35,7 +35,12 @@ nonisolated final class TrapHardware: USBHardware, @unchecked Sendable {
         return lock.withLock { vdmOutcome }
     }
     var isConfiguratorAvailable: Bool { note("Configurator lookup"); return true }
-    func listConfiguratorDevices() throws -> [ConfiguratorDevice] { note("cfgutil list"); return [] }
+    /// What Apple Configurator lists; a test can fill it in (made-up values).
+    var configuratorDevices: [ConfiguratorDevice] = []
+    func listConfiguratorDevices() throws -> [ConfiguratorDevice] {
+        note("cfgutil list")
+        return lock.withLock { configuratorDevices }
+    }
     func unpair(ecid: String) throws { note("cfgutil unpair") }
     func runConfigurator(_ operation: Configurator.Operation, ecid: String) -> AsyncThrowingStream<ConfiguratorEvent, any Error> {
         note("cfgutil \(operation)")

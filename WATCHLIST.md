@@ -20,6 +20,10 @@ What this app is waiting for from Apple, Jamf or Microsoft, or must recheck. Che
   - the other direction (whichever Mac ends up as the USB device appears).
   - Shut down: not listed.
   - During a restore run by this app: 0x12AC, name "Mac", the same device version, the chip ID and ECID in the serial string and no serial number (Restoring mode).
+- **Restart and Enter DFU of a running Mac (checked by Jordy, 2026-12-14, app 1.8.0 in development):** the same MacBook Air (Mac15,12, macOS 27.2.1), from an Apple silicon Mac over USB-C, connected directly:
+  - Restart: the Mac restarted at once and came back in Running mode with the same ECID; green.
+  - Enter DFU: worked on every USB-C port tried, not only the port Apple's DFU instructions name; "Debug USB" appeared well within the 30 seconds; Apple Configurator gave it the same ECID; green.
+  - The Device menu shows the same confirmation as the buttons, and works.
 
 ## Open hardware checks
 
@@ -27,6 +31,6 @@ Not yet confirmed on a real device; Jordy checks them by hand when the hardware 
 
 - **Classic DFU (0x1227):** Restart from classic DFU through the device's own port, e.g. on a 2018–2020 USB-C iPad Pro.
 - **Another host model:** port targeting on another Apple silicon Mac model than the M3 Pro MacBook Pro (one `ioreg` reading, then Restart and Enter DFU).
-- **Restart and Enter DFU of a running Mac (since 2026-12-14):** on the MacBook Air, both from the app over its own USB-C port; whether Enter DFU needs the Mac's DFU port (support.apple.com/120694) or works on any port; whether the Mac comes back as Running with the same ECID after Restart; whether Debug USB after Enter DFU has the same USB location ID as the running Mac had (the orange note's "same USB port"), and whether Apple Configurator identifies it (green).
+- **Enter DFU of a running Mac without Apple Configurator:** whether Debug USB has the same USB location ID as the running Mac had (the orange note's "same USB port"); checked only with Configurator, which made it green.
 - **Running Mac on M1:** an M1 Mac was reported publicly as 0x1903 instead of 0x1905; the app recognizes 0x1901–0x1905, but no M1 Mac has been seen yet (nor 0x1901, 0x1902 or 0x1904).
 - **Enter Recovery certificate check:** on iOS 27, Enter Recovery over the paired session, with the device's certificate checked against the pair record (since 2026-10-31).

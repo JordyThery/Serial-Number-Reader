@@ -252,9 +252,9 @@ final class DemoSmokeUITests: JTKitUITestCase {
         XCTAssertTrue(anyContaining("Identified through Apple Configurator").exists, "The DFU device isn't identified")
         XCTAssertFalse(button("Enter DFU").exists, "Enter DFU is offered in DFU")
         XCTAssertTrue(any("UDID").exists && any("ECID").exists, "No UDID or ECID in DFU")
-        // The bar above the details: back in DFU mode, then closed by itself (green results do).
-        let back = anyContaining("is back in DFU mode")
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "No “back in DFU mode” in the bar")
+        // The bar above the details: in DFU mode, then closed by itself (green results do).
+        let back = anyContaining("is in DFU mode")
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "No “is in DFU mode” in the bar")
         XCTAssertTrue(back.waitForNonExistence(timeout: 20), "The green result didn't close by itself")
         tap(button("Restart"), timeout: 10)
         selectNewestRow(until: button("Enter Recovery"))

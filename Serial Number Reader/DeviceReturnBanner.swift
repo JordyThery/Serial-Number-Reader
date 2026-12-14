@@ -58,9 +58,9 @@ private struct DeviceReturnRow: View {
     private var title: String {
         switch wait.state {
         case .waiting: wait.waitingText
-        case .back: "\(wait.target.name) is back\(wait.expectation.modeText)"
+        case .back: "\(wait.target.name) \(wait.expectation.arrivedText)"
         case .notConfirmed: "\(wait.target.name): not confirmed"
-        case .failed: "\(wait.target.name) didn’t come back"
+        case .failed: "\(wait.target.name) \(wait.expectation.missedText)"
         }
     }
 

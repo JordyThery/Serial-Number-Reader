@@ -18,6 +18,9 @@
 - After **Restart** or **Restore** of a Mac, the app confirms the Mac is back
   once it appears in Running mode. A Mac that doesn’t appear is reported as
   sent but not confirmed, never as failed.
+- When a running Mac enters DFU mode, or starts up again from DFU mode, the
+  list keeps one row for it instead of two. In DFU mode it keeps the serial
+  number it reported while running, and is looked up in Jamf by it.
 
 ### Changed
 

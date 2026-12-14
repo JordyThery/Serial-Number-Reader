@@ -575,4 +575,20 @@ struct DeviceReturnTests {
         #expect(actions.returnWaits.last?.state == .notConfirmed(DeviceReturnResult.samePortNote))
         #expect(log.entries.last?.isWarning == true && log.entries.last?.isFailure == false)
     }
+
+    @Test("The bar's words: after Enter DFU the device “is in DFU mode” (it wasn't before); after Restart it “is back”")
+    func arrivalWords() {
+        let mac = Self.running(id: 0x51)
+        let dfu = DeviceReturnExpectation.dfu(of: mac)
+        #expect(dfu.arrivedText == "is in DFU mode")
+        #expect(dfu.awaitedText == "to appear in DFU mode")
+        #expect(dfu.missedText == "didn’t appear in DFU mode")
+        #expect(!dfu.notBackMessage.contains("come back"))
+        let restart = DeviceReturnExpectation.restart(of: mac)
+        #expect(restart.arrivedText == "is back")
+        #expect(restart.awaitedText == "to come back")
+        #expect(restart.missedText == "didn’t come back")
+        let recovery = DeviceReturnExpectation.restart(of: Self.knownMacInRecovery(id: 0x52))
+        #expect(recovery.arrivedText.hasPrefix("is back"))
+    }
 }

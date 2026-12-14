@@ -81,7 +81,13 @@ nonisolated struct USBDevice: Identifiable, Equatable, Sendable {
     /// Mac), 16 hex digits.
     var registryECID: String? = nil
 
-    var serialNumber: String? { descriptor?.serialNumber ?? usbSerialNumber }
+    /// The serial number this device reported in its earlier mode, when the
+    /// same ECID showed it changed mode (a running Mac that entered DFU
+    /// mode, `USBDeviceMonitor.mergeModeChange`). Never guessed: only with
+    /// an ECID match.
+    var serialFromEarlierMode: String? = nil
+
+    var serialNumber: String? { descriptor?.serialNumber ?? usbSerialNumber ?? serialFromEarlierMode }
 
     /// 16 hex digits, from the USB descriptor, the IORegistry or Configurator.
     var ecid: String? {
@@ -207,6 +213,8 @@ nonisolated struct USBDevice: Identifiable, Equatable, Sendable {
             if let serialNumber { return .serialNumber(serialNumber) }
             return nil
         case .dfu:
+            // The serial from its earlier mode (a running Mac, same ECID).
+            if let serialFromEarlierMode { return .serialNumber(serialFromEarlierMode) }
             // Only once Configurator has identified it: the UDID makes a DFU
             // device findable in Jamf, which in turn reveals its serial.
             if let udid = displayUDID { return .udid(udid) }

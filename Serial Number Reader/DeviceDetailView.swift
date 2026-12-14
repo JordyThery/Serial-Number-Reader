@@ -334,7 +334,7 @@ struct DeviceDetailView: View {
     nonisolated static func noActionsText(for device: USBDevice) -> String {
         switch device.mode {
         case .running:
-            "A running Mac can only be restarted or put into DFU mode from here, over its own USB-C port, connected directly to this Mac; both need an administrator password and ask first, because the Mac restarts at once. A Mac in macOS Recovery or Setup Assistant looks the same over USB."
+            "Restart and Enter DFU need the Mac’s own USB-C port, connected directly to this Mac, and an administrator password. The Mac restarts at once, without shutting down."
         case .restoring:
             "This \(device.kindName) is being restored. Serial Number Reader sends it nothing over USB, whichever app runs the restore."
         case .normal, .recovery, .dfu:
@@ -480,7 +480,11 @@ struct DeviceDetailView: View {
 
     private var dfuSection: some View {
         Section(recoveryModeSteps.isEmpty ? "DFU Mode" : "Exit DFU → Enter Recovery Mode") {
-            if device.isOpaqueDFU {
+            if device.serialFromEarlierMode != nil {
+                Text(Self.carriedSerialNote(for: device))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else if device.isOpaqueDFU {
                 if device.configurator != nil {
                     Text("Identified through Apple Configurator. Its serial number isn’t available over USB in DFU mode — it comes from Jamf when the device is enrolled, or appears in Recovery mode.")
                         .font(.callout)
@@ -503,9 +507,17 @@ struct DeviceDetailView: View {
     }
 
     /// A Mac in DFU gets no button steps, so its section only has the
-    /// Configurator note, if any.
+    /// Configurator note, or where its serial number came from.
     private var showsDFUSection: Bool {
-        device.mode == .dfu && (!recoveryModeSteps.isEmpty || device.isOpaqueDFU)
+        device.mode == .dfu
+            && (!recoveryModeSteps.isEmpty || device.isOpaqueDFU || device.serialFromEarlierMode != nil)
+    }
+
+    /// The DFU Mode note of a Mac whose serial number came from its running
+    /// row (the same ECID).
+    nonisolated static func carriedSerialNote(for device: USBDevice) -> String {
+        (device.configurator != nil ? "Identified through Apple Configurator. " : "")
+            + "The serial number came from the Mac before it entered DFU mode, matched by its ECID; DFU mode itself doesn’t report one."
     }
 
     // MARK: Descriptor
