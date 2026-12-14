@@ -38,13 +38,16 @@ struct DeviceDetailView: View {
     /// can't be found (a hub, a dock, an Intel Mac); nil when they can.
     /// Read by the timer in `body`, never while drawing; refused until read.
     @State private var portRefusal: USBCPort.Refusal? = .portUnknown
+    /// Restart or Enter DFU asked for a running Mac, waiting for the
+    /// confirmation (from the buttons and the Device menu alike).
+    @State private var pendingMacPowerAction: RunningMacPowerAction?
 
     var body: some View {
         Form {
             deviceSection
 
             if device.isConnected {
-                if device.mode.offersUSBActions {
+                if device.mode.offersPowerActions {
                     actionsSection
                 } else {
                     noActionsSection
@@ -83,14 +86,26 @@ struct DeviceDetailView: View {
         }
         // The Device menu: the same actions, on the same conditions.
         .focusedSceneValue(\.deviceActions, menuActions)
+        // A running Mac restarts at once: Restart and Enter DFU ask first,
+        // with Cancel as the default button.
+        .alert(pendingMacPowerAction.map { $0.title(for: device) } ?? "",
+               isPresented: Binding(get: { pendingMacPowerAction != nil },
+                                    set: { if !$0 { pendingMacPowerAction = nil } }),
+               presenting: pendingMacPowerAction) { action in
+            Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+            Button(action.buttonTitle, role: .destructive) { perform(action) }
+        } message: { action in
+            Text(action.message(for: device))
+        }
         // Which USB-C port the device is on, read again every few seconds:
         // a port that reported no connection a moment ago may now (the
         // check runs again before the password, and again as root).
         // Restarted when the row is marked disconnected, so a gone device isn't asked.
         .task(id: PortCheckKey(deviceID: device.id, isConnected: device.isConnected)) {
             while !Task.isCancelled {
-                // A running or restoring Mac gets no actions, so its port isn't read.
-                let checks = device.isConnected && device.mode.offersUSBActions
+                // A restoring device gets no actions, so its port isn't read.
+                let checks = device.isConnected && device.mode.offersPowerActions
                 portRefusal = checks ? actions.portRefusal(for: device) : nil
                 guard checks else { return }
                 try? await Task.sleep(for: .seconds(2))
@@ -102,19 +117,37 @@ struct DeviceDetailView: View {
     /// isn't shown or is dimmed, and for every device action while the
     /// Restore or Revive sheet is open.
     private var menuActions: DeviceMenuActions {
-        let can = availability(sheetOpen: showingRestore || showingRevive)
+        let can = availability(sheetOpen: showingRestore || showingRevive || pendingMacPowerAction != nil)
         let deviceID = device.id
         return DeviceMenuActions(
             enterRecovery: can.enterRecovery ? { actions.enterRecovery(device: device) } : nil,
             bootToNormal: can.bootToNormal ? { actions.bootToNormal(device: device) } : nil,
-            restart: can.restart ? { actions.restart(device: device) } : nil,
-            enterDFU: can.enterDFU ? { actions.enterDFU(device: device) } : nil,
+            restart: can.restart ? { request(.restart) } : nil,
+            enterDFU: can.enterDFU ? { request(.enterDFU) } : nil,
             restore: can.restore ? { showingRestore = true } : nil,
             revive: can.restore ? { showingRevive = true } : nil,
             removeTrust: can.removeTrust ? { actions.removeTrust(device: device) { monitor.markUntrusted(deviceID: deviceID) } } : nil,
             retryLookup: can.retryLookup ? { retryLookups() } : nil,
             removeFromList: can.removeFromList ? { monitor.removeFromList(deviceID) } : nil
         )
+    }
+
+    /// Restart or Enter DFU from a button or the Device menu: a running Mac
+    /// asks for a confirmation first, other devices go straight on (to the
+    /// administrator password).
+    private func request(_ action: RunningMacPowerAction) {
+        if device.mode == .running {
+            pendingMacPowerAction = action
+        } else {
+            perform(action)
+        }
+    }
+
+    private func perform(_ action: RunningMacPowerAction) {
+        switch action {
+        case .restart: actions.restart(device: device)
+        case .enterDFU: actions.enterDFU(device: device)
+        }
     }
 
     /// Which actions are possible now, for the buttons and the Device menu.
@@ -205,18 +238,20 @@ struct DeviceDetailView: View {
                     .help("Reboot this device out of Recovery into normal operation")
                 }
 
-                Button {
-                    actions.restart(device: device)
-                } label: {
-                    Label("Restart", systemImage: "restart")
+                if offers.restart {
+                    Button {
+                        request(.restart)
+                    } label: {
+                        Label("Restart", systemImage: "restart")
+                    }
+                    .disabled(!can.restart)
+                    .help(portRefusal?.shortReason
+                          ?? "Force-restart over this device’s USB-C port — requires an administrator password")
                 }
-                .disabled(!can.restart)
-                .help(portRefusal?.shortReason
-                      ?? "Force-restart over this device’s USB-C port — requires an administrator password")
 
                 if offers.enterDFU {
                     Button {
-                        actions.enterDFU(device: device)
+                        request(.enterDFU)
                     } label: {
                         Label("Enter DFU", systemImage: "bolt.horizontal")
                     }
@@ -284,7 +319,7 @@ struct DeviceDetailView: View {
         }
     }
 
-    /// A running Mac or a restoring device: no buttons, and why.
+    /// A restoring device: no buttons, and why.
     private var noActionsSection: some View {
         Section("Actions") {
             Label(Self.noActionsText(for: device), systemImage: "info.circle")
@@ -293,12 +328,13 @@ struct DeviceDetailView: View {
         }
     }
 
-    /// Why a running Mac or a restoring device has no actions; empty in
-    /// another mode. A restoring device is named as what it is.
+    /// The info line under a running Mac's actions, and why a restoring
+    /// device has none; empty in another mode. A restoring device is named as
+    /// what it is.
     nonisolated static func noActionsText(for device: USBDevice) -> String {
         switch device.mode {
         case .running:
-            "A running Mac is identified only: Serial Number Reader sends it nothing over USB. The same goes for a Mac in macOS Recovery or Setup Assistant, which looks the same over USB."
+            "A running Mac can only be restarted or put into DFU mode from here, over its own USB-C port, connected directly to this Mac; both need an administrator password and ask first, because the Mac restarts at once. A Mac in macOS Recovery or Setup Assistant looks the same over USB."
         case .restoring:
             "This \(device.kindName) is being restored. Serial Number Reader sends it nothing over USB, whichever app runs the restore."
         case .normal, .recovery, .dfu:
@@ -917,6 +953,39 @@ struct QRCodeView: View {
     }
 }
 
+// MARK: - Confirmation for a running Mac
+
+/// Restart or Enter DFU for a running Mac: it restarts at once, without
+/// shutting down, so the alert names the Mac (model and serial number) and
+/// says unsaved work is lost (decided by Jordy, 2026-12-14).
+nonisolated enum RunningMacPowerAction: Equatable, Sendable {
+    case restart
+    case enterDFU
+
+    func title(for device: USBDevice) -> String {
+        switch self {
+        case .restart: "Restart \(device.modelDisplayName)?"
+        case .enterDFU: "Put \(device.modelDisplayName) into DFU mode?"
+        }
+    }
+
+    func message(for device: USBDevice) -> String {
+        let serial = device.serialNumber.map { "Serial number \($0)." } ?? "Serial number unknown."
+        let what = switch self {
+        case .restart: "The Mac restarts at once, without shutting down."
+        case .enterDFU: "The Mac leaves macOS at once and restarts into DFU mode, without shutting down."
+        }
+        return "\(serial) \(what) If it’s in use, unsaved work is lost. An administrator password is needed."
+    }
+
+    var buttonTitle: String {
+        switch self {
+        case .restart: "Restart"
+        case .enterDFU: "Enter DFU"
+        }
+    }
+}
+
 // MARK: - Which actions are possible
 
 /// Which of a device's actions are offered (shown) and possible now, for the
@@ -932,16 +1001,17 @@ nonisolated struct DeviceActionAvailability: Equatable {
         var restore: Bool
         var removeTrust: Bool
 
-        /// A running or restoring Mac is offered nothing (decided by Jordy,
-        /// 2026-12-14).
+        /// A restoring device is offered nothing, a running Mac only Restart
+        /// and Enter DFU (decided by Jordy, 2026-12-14).
         init(device: USBDevice) {
-            let usb = device.mode.offersUSBActions
-            enterRecovery = usb && device.mode == .normal && device.udid != nil
-            bootToNormal = usb && device.mode == .recovery
-            restart = usb
-            enterDFU = usb && device.mode != .dfu
-            restore = usb && device.mode != .normal
-            removeTrust = usb && device.mode == .normal && device.isTrusted
+            let power = device.mode.offersPowerActions
+            let other = device.mode.offersOtherUSBActions
+            enterRecovery = other && device.mode == .normal && device.udid != nil
+            bootToNormal = other && device.mode == .recovery
+            restart = power
+            enterDFU = power && device.mode != .dfu
+            restore = other && device.mode != .normal
+            removeTrust = other && device.mode == .normal && device.isTrusted
         }
     }
 

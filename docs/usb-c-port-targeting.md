@@ -125,12 +125,14 @@ without a device" below, is no longer a device the app can't see. A running
 Apple silicon Mac on a USB-C cable appears on USB as 0x1901–0x1905 named
 "Mac" (0x1905 checked by Jordy on 2026-12-14), and a Mac mid-restore as
 0x12AC named "Mac". Since 1.8.0 the app lists them in Running and Restoring
-mode (Restoring for every 0x12AC device, iPhones and iPads included), but
-offers them no Restart or Enter DFU (decided by Jordy, 2026-12-14),
-so the outcome above is unchanged: such a Mac is never a target.
-0x1901–0x1905 isn't in `USBCPort`'s Apple device products either. 0x12AC is,
-because it lies inside the booted range, so for a restoring device the
-refusal rests on the app (no button, no menu item, and the action
+mode (Restoring for every 0x12AC device, iPhones and iPads included).
+Changed the same day (decided by Jordy, 2026-12-14): a running Mac is a
+target for Restart and Enter DFU, after a confirmation, through exactly the
+chain above (its own registry entry, directly on a root port, its own
+`Port-USB-C@N`, one AppleHPM service); 0x1901–0x1905 is in `USBCPort`'s Apple
+device products, so the root helper accepts it. A restoring device is never a
+target: 0x12AC is in the products because it lies inside the booted range,
+so that refusal rests on the app (no button, no menu item, and the action
 controller refuses it), not on the root helper.
 
 ## Intel Macs

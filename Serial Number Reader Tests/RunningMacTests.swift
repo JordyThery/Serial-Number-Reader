@@ -185,42 +185,135 @@ struct RunningMacTests {
 
     // MARK: No actions
 
-    @Test("Neither a running nor a restoring Mac is offered any action, whoever runs the restore")
-    func noActionsOffered() throws {
-        for device in [try running(), try restoring()] {
-            let offers = DeviceActionAvailability.Offers(device: device)
-            #expect(!offers.enterRecovery && !offers.bootToNormal && !offers.restart
-                    && !offers.enterDFU && !offers.restore && !offers.removeTrust)
-            // Not busy, port reachable, Configurator installed: still nothing.
-            let can = DeviceActionAvailability(device: device, busy: false, editingAssetTag: false, portRefusal: nil,
-                                               configuratorAvailable: true, jamfState: .noMatch)
-            #expect(!can.enterRecovery && !can.bootToNormal && !can.restart
-                    && !can.enterDFU && !can.restore && !can.removeTrust)
-            #expect(can.retryLookup)
+    @Test("A running Mac is offered exactly Restart and Enter DFU, behind the port check; a restoring Mac nothing")
+    func offers() throws {
+        let mac = try running()
+        let offers = DeviceActionAvailability.Offers(device: mac)
+        #expect(offers.restart && offers.enterDFU)
+        #expect(!offers.enterRecovery && !offers.bootToNormal && !offers.restore && !offers.removeTrust)
+        // Port reachable: both possible, nothing else.
+        let open = DeviceActionAvailability(device: mac, busy: false, editingAssetTag: false, portRefusal: nil,
+                                            configuratorAvailable: true, jamfState: .noMatch)
+        #expect(open.restart && open.enterDFU)
+        #expect(!open.enterRecovery && !open.bootToNormal && !open.restore && !open.removeTrust)
+        // The same port check as a Mac in Recovery: any refusal dims both.
+        for refusal in [USBCPort.Refusal.intelMac, .rosetta, .throughHub, .portUnknown, .portNotActive, .deviceGone] {
+            let closed = DeviceActionAvailability(device: mac, busy: false, editingAssetTag: false, portRefusal: refusal,
+                                                  configuratorAvailable: true, jamfState: .noMatch)
+            #expect(!closed.restart && !closed.enterDFU, "\(refusal)")
+        }
+        // Busy (another action, a restore, or the confirmation open): dimmed.
+        let busy = DeviceActionAvailability(device: mac, busy: true, editingAssetTag: false, portRefusal: nil,
+                                            configuratorAvailable: true, jamfState: .noMatch)
+        #expect(!busy.restart && !busy.enterDFU)
+
+        let restoring = try restoring()
+        let none = DeviceActionAvailability.Offers(device: restoring)
+        #expect(!none.enterRecovery && !none.bootToNormal && !none.restart
+                && !none.enterDFU && !none.restore && !none.removeTrust)
+        let can = DeviceActionAvailability(device: restoring, busy: false, editingAssetTag: false, portRefusal: nil,
+                                           configuratorAvailable: true, jamfState: .noMatch)
+        #expect(!can.restart && !can.enterDFU && !can.enterRecovery && !can.restore && !can.removeTrust)
+        #expect(can.retryLookup)
+    }
+
+    @Test("Which action each mode allows, as the action controller checks it")
+    func modeRefusals() {
+        typealias Action = DeviceActionController.Action
+        for mode in [DeviceMode.normal, .recovery, .dfu] {
+            for action in [Action.reboot, .dfu, .enterRecovery, .bootNormal, .removeTrust] {
+                #expect(DeviceActionController.modeRefusal(action, mode: mode) == nil)
+            }
+        }
+        #expect(DeviceActionController.modeRefusal(.reboot, mode: .running) == nil)
+        #expect(DeviceActionController.modeRefusal(.dfu, mode: .running) == nil)
+        for action in [Action.enterRecovery, .bootNormal, .removeTrust] {
+            #expect(DeviceActionController.modeRefusal(action, mode: .running) == DeviceActionController.runningMacPowerOnly)
+        }
+        for action in [Action.reboot, .dfu, .enterRecovery, .bootNormal, .removeTrust] {
+            #expect(DeviceActionController.modeRefusal(action, mode: .restoring) == DeviceActionController.noUSBActions)
         }
     }
 
-    @Test("An action asked for anyway is refused before anything reaches the hardware; no lockdown read on arrival")
-    func actionsRefused() async throws {
+    @Test("A running Mac: Restart and Enter DFU go to its own port; the other actions are refused before the hardware")
+    func runningMacActions() async throws {
         let trap = TrapHardware()
         let log = ActivityLog()
         let monitor = USBDeviceMonitor(hardware: trap)
         let actions = DeviceActionController(activityLog: log, hardware: trap)
-        for device in [try running(), try restoring()] {
-            monitor.add(device)
-            monitor.refreshTrust(deviceID: device.id)
-            actions.restart(device: device)
-            actions.enterDFU(device: device)
-            actions.enterRecovery(device: device)
-            actions.bootToNormal(device: device)
-            actions.removeTrust(device: device) {}
-            #expect(actions.runningAction == nil)
-            #expect(actions.lastError == DeviceActionController.noUSBActions)
-        }
+        let mac = try running()
+        monitor.add(mac)
+        monitor.refreshTrust(deviceID: mac.id)
+
+        actions.enterRecovery(device: mac)
+        #expect(actions.lastError == DeviceActionController.runningMacPowerOnly)
+        actions.bootToNormal(device: mac)
+        actions.removeTrust(device: mac) {}
+        #expect(actions.lastError == DeviceActionController.runningMacPowerOnly)
+        #expect(trap.calls.isEmpty, "no lockdown read, trust check or action: \(trap.calls)")
+
+        // A refused port: no password, nothing sent.
+        trap.portCheck = .failure(.throughHub)
+        actions.restart(device: mac)
+        actions.enterDFU(device: mac)
+        #expect(actions.lastError == USBCPort.Refusal.throughHub.message)
+        #expect(!trap.calls.contains { $0.hasPrefix("VDM") })
+
+        // Its own port known: the helper gets the Mac's own registry entry.
+        trap.portCheck = .success(.init(controllerID: 0x1000_0561, rid: 1, portNumber: 2))
+        actions.restart(device: mac)
         await actions.currentTask?.value
-        #expect(monitor.devices.count == 2)
+        actions.enterDFU(device: mac)
+        await actions.currentTask?.value
+        let entry = String(mac.id, radix: 16)
+        #expect(trap.calls.contains("VDM reboot \(entry)"))
+        #expect(trap.calls.contains("VDM dfu \(entry)"))
+        #expect(trap.calls.filter { $0.hasPrefix("VDM") }.count == 2)
+        #expect(log.entries.filter { $0.detail.contains("over USB") }.count == 2)
+    }
+
+    @Test("A restoring Mac: every action is refused before anything reaches the hardware; no lockdown read on arrival")
+    func restoringActionsRefused() async throws {
+        let trap = TrapHardware()
+        let log = ActivityLog()
+        let monitor = USBDeviceMonitor(hardware: trap)
+        let actions = DeviceActionController(activityLog: log, hardware: trap)
+        let device = try restoring()
+        monitor.add(device)
+        monitor.refreshTrust(deviceID: device.id)
+        actions.restart(device: device)
+        actions.enterDFU(device: device)
+        actions.enterRecovery(device: device)
+        actions.bootToNormal(device: device)
+        actions.removeTrust(device: device) {}
+        #expect(actions.runningAction == nil)
+        #expect(actions.lastError == DeviceActionController.noUSBActions)
+        await actions.currentTask?.value
         #expect(trap.calls.isEmpty, "\(trap.calls)")
         #expect(log.entries.isEmpty)
+    }
+
+    @Test("The confirmation names the Mac by model and serial number and says it restarts at once, losing unsaved work")
+    func confirmationText() throws {
+        let mac = try running()
+        for action in [RunningMacPowerAction.restart, .enterDFU] {
+            let title = action.title(for: mac)
+            let message = action.message(for: mac)
+            #expect(title.contains("MacBook Air (13-inch, M3, 2024)"))
+            #expect(message.contains("Serial number \(Self.serial)."))
+            #expect(message.contains("at once"))
+            #expect(message.contains("without shutting down"))
+            #expect(message.contains("unsaved work is lost"))
+            #expect(message.contains("administrator password"))
+        }
+        #expect(RunningMacPowerAction.restart.title(for: mac) == "Restart MacBook Air (13-inch, M3, 2024)?")
+        #expect(RunningMacPowerAction.enterDFU.title(for: mac) == "Put MacBook Air (13-inch, M3, 2024) into DFU mode?")
+        #expect(RunningMacPowerAction.restart.buttonTitle == "Restart")
+        #expect(RunningMacPowerAction.enterDFU.buttonTitle == "Enter DFU")
+        // No serial or model known: still says which Mac it can.
+        let unknown = try #require(self.mac(serial: nil, version: 0x9999))
+        #expect(RunningMacPowerAction.restart.title(for: unknown) == "Restart Mac?")
+        #expect(RunningMacPowerAction.restart.message(for: unknown).hasPrefix("Serial number unknown."))
     }
 
     @Test("The words for a running or restoring Mac never mention an iPhone, iOS or trust")
@@ -233,12 +326,15 @@ struct RunningMacTests {
                 #expect(!text.contains(word), "\(mode): \(word)")
             }
         }
-        #expect(DeviceDetailView.noActionsText(for: try running()).contains("macOS Recovery"))
+        let info = DeviceDetailView.noActionsText(for: try running())
+        #expect(info.contains("macOS Recovery"))
+        #expect(info.contains("restarted or put into DFU mode"))
+        #expect(info.contains("USB-C port"))
     }
 
     // MARK: Demo mode
 
-    @Test("Demo mode is untouched: a running Mac isn't listed, read or sent anything")
+    @Test("Demo mode is untouched: a real running Mac isn't listed, read or sent anything")
     func demoModeUntouched() throws {
         let trap = TrapHardware()
         let mode = DemoMode(key: "demoMode", arguments: ["app", DemoMode.launchArgument, "YES"])

@@ -228,20 +228,31 @@ final class DeviceActionController {
     nonisolated static let restoreRunning = "A restore or revive is running. Wait until it finishes, then try again."
     /// The message when a device reported no UDID (sidebar, detail and actions).
     nonisolated static let noUDID = "The device reported no UDID."
-    /// The message when an action is asked for a running or restoring Mac.
-    nonisolated static let noUSBActions = "Serial Number Reader sends nothing over USB to a running Mac or a device that is being restored."
+    /// The message when an action is asked for a device that is being restored.
+    nonisolated static let noUSBActions = "Serial Number Reader sends nothing over USB to a device that is being restored."
+    /// The message when another action than Restart or Enter DFU is asked for a running Mac.
+    nonisolated static let runningMacPowerOnly = "A running Mac can only be restarted or put into DFU mode from here."
+
+    /// Why `action` isn't allowed in `mode`, or nil when it is.
+    nonisolated static func modeRefusal(_ action: Action, mode: DeviceMode) -> String? {
+        let power = action == .reboot || action == .dfu
+        if power { return mode.offersPowerActions ? nil : noUSBActions }
+        if mode.offersOtherUSBActions { return nil }
+        return mode == .running ? runningMacPowerOnly : noUSBActions
+    }
 
     /// Where an action for `device` goes: the pretend iPhone while demo mode
     /// is on, the hardware otherwise. Nil, with the reason shown, when the
     /// device doesn't belong there: a real device in demo mode (it isn't
     /// listed, but never reaches the hardware either), or the pretend iPhone
     /// outside demo mode.
-    /// A running or restoring Mac is refused too, before anything else: it
-    /// gets no USB action (decided by Jordy, 2026-12-14); the buttons and the
-    /// Device menu already leave it out.
-    private func simulator(for device: USBDevice) -> (demo: DemoUSB?, allowed: Bool) {
-        guard device.mode.offersUSBActions else {
-            lastError = Self.noUSBActions
+    /// An action the device's mode doesn't offer is refused too, before
+    /// anything else (decided by Jordy, 2026-12-14): a restoring device gets
+    /// none, a running Mac only Restart and Enter DFU. The buttons and the
+    /// Device menu already leave them out.
+    private func simulator(for device: USBDevice, _ action: Action) -> (demo: DemoUSB?, allowed: Bool) {
+        if let refusal = Self.modeRefusal(action, mode: device.mode) {
+            lastError = refusal
             return (nil, false)
         }
         let isPretend = PretendIPhone.isPretend(device)
@@ -283,7 +294,7 @@ final class DeviceActionController {
     private func sendVDM(_ action: Action, _ command: String, to device: USBDevice,
                          expecting expectation: DeviceReturnExpectation?,
                          demoWork: @escaping @MainActor (DemoUSB) async -> Outcome) {
-        let route = simulator(for: device)
+        let route = simulator(for: device, action)
         guard route.allowed else { return }
         if let demo = route.demo {
             return simulate(action, for: Target(device), expecting: expectation) { await demoWork(demo) }
@@ -303,11 +314,15 @@ final class DeviceActionController {
     /// Asks a booted device to reboot into Recovery mode via lockdownd —
     /// unpaired where allowed, otherwise over the Mac's trusted connection.
     func enterRecovery(device: USBDevice) {
+        if let refusal = Self.modeRefusal(.enterRecovery, mode: device.mode) {
+            lastError = refusal
+            return
+        }
         guard let udid = device.udid else {
             lastError = Self.noUDID
             return
         }
-        let route = simulator(for: device)
+        let route = simulator(for: device, .enterRecovery)
         guard route.allowed else { return }
         if let demo = route.demo { return simulate(.enterRecovery, for: Target(device)) { await demo.enterRecovery() } }
         let deviceID = device.id
@@ -324,7 +339,7 @@ final class DeviceActionController {
 
     /// Boots a Recovery-mode device back to normal (auto-boot true + reboot).
     func bootToNormal(device: USBDevice) {
-        let route = simulator(for: device)
+        let route = simulator(for: device, .bootNormal)
         guard route.allowed else { return }
         if let demo = route.demo { return simulate(.bootNormal, for: Target(device)) { await demo.bootToNormal() } }
         let entryID = device.id
@@ -340,11 +355,15 @@ final class DeviceActionController {
     /// Removes the pairing between this Mac and a booted device, on both
     /// sides, through Apple Configurator. `onSuccess` runs on the main actor.
     func removeTrust(device: USBDevice, onSuccess: @escaping @MainActor () -> Void) {
+        if let refusal = Self.modeRefusal(.removeTrust, mode: device.mode) {
+            lastError = refusal
+            return
+        }
         guard let ecid = device.configuratorECID else {
             lastError = "This device’s ECID is unknown, so its trust can’t be removed here."
             return
         }
-        let route = simulator(for: device)
+        let route = simulator(for: device, .removeTrust)
         guard route.allowed else { return }
         if let demo = route.demo {
             return simulate(.removeTrust, for: Target(device), onSuccess: onSuccess) { await demo.removeTrust() }

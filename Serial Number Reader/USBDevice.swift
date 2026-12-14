@@ -8,16 +8,21 @@ nonisolated enum DeviceMode: String, Sendable {
     case normal = "Normal"
     /// A running Apple silicon Mac on a USB-C cable: macOS (desktop, login
     /// window, locked, lid closed), Setup Assistant or macOS Recovery, which
-    /// look the same over USB. Identified only (decided by Jordy, 2026-12-14).
+    /// look the same over USB. Restart and Enter DFU only, after a
+    /// confirmation (decided by Jordy, 2026-12-14).
     case running = "Running"
     /// A device in the restore OS (0x12AC), mid-restore: a Mac, iPhone or
     /// iPad, whoever runs the restore.
     case restoring = "Restoring"
 
-    /// Whether the app offers USB actions (Restart, Enter DFU, Enter
-    /// Recovery, Boot to Normal, Restore, Revive, Remove Trust) in this mode.
-    /// A running Mac and a restoring device get none.
-    var offersUSBActions: Bool {
+    /// Whether the app offers Restart and Enter DFU (USB-C power delivery,
+    /// behind the port check) in this mode: not while restoring.
+    var offersPowerActions: Bool { self != .restoring }
+
+    /// Whether the app offers the other USB actions (Enter Recovery, Boot to
+    /// Normal, Restore, Revive, Remove Trust) in this mode: not to a running
+    /// Mac, nor while restoring.
+    var offersOtherUSBActions: Bool {
         switch self {
         case .recovery, .dfu, .normal: true
         case .running, .restoring: false

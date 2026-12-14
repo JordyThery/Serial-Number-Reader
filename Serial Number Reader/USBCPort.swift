@@ -102,9 +102,11 @@ nonisolated enum USBCPort {
     }
 
     /// Product IDs of an iPhone, iPad or Mac on USB: booted, Recovery, both
-    /// kinds of DFU.
+    /// kinds of DFU, and a running Mac (0x1901–0x1905, since 1.8.0: Restart
+    /// and Enter DFU, decided by Jordy on 2026-12-14).
     static func isAppleDeviceProduct(_ productID: Int) -> Bool {
         USBDeviceMonitor.normalModeProductIDs.contains(productID)
+            || USBDeviceMonitor.runningMacProductIDs.contains(productID)
             || [USBDeviceMonitor.recoveryProductID, USBDeviceMonitor.dfuProductID,
                 USBDeviceMonitor.debugUSBProductID].contains(productID)
     }

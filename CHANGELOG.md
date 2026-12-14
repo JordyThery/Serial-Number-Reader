@@ -9,8 +9,12 @@
   list in **Running** mode, with its serial number, ECID and model, also at the
   login window, in Setup Assistant and in macOS Recovery. It is looked up in
   Jamf as a computer and in Apple Business or Apple School Manager, and its
-  asset tag can be edited. Serial Number Reader sends a running Mac nothing
-  over USB, so no actions are offered for it.
+  asset tag can be edited.
+- **Restart and Enter DFU for a running Mac:** over the Mac’s own USB-C port,
+  when it is connected directly to an Apple silicon Mac. The app asks first,
+  naming the Mac by model and serial number, because the Mac restarts at once
+  without shutting down and unsaved work is lost. Other actions aren’t offered
+  for a running Mac.
 - After **Restart** or **Restore** of a Mac, the app confirms the Mac is back
   once it appears in Running mode. A Mac that doesn’t appear is reported as
   sent but not confirmed, never as failed.
