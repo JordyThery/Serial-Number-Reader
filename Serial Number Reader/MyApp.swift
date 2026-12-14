@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let watch = DeviceReturnWatch { [monitor] in monitor.devices }
         actions.returnWatch = watch
         restore.returnWatch = watch
+        // Never under tests: no permission prompt, no notification.
+        if !TestRun.isActive { restore.notifications = .live }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -65,7 +67,11 @@ struct SerialNumberReaderApp: App {
     private var monitor: USBDeviceMonitor { appDelegate.monitor }
 
     var body: some Scene {
-        WindowGroup {
+        // One main window (decided by Jordy on 2026-12-14): every window would
+        // show the same device list and share the same actions, and the
+        // update sheet needs exactly one. Closing it quits the app, after the
+        // warning while a restore runs; the Window menu reopens it otherwise.
+        Window("Serial Number Reader", id: "main") {
             ContentView(monitor: monitor, jamf: jamf, appleBusiness: appleBusiness, actions: appDelegate.actions, restore: appDelegate.restore)
                 .environment(updates)
                 .frame(minWidth: 760, minHeight: 440)

@@ -172,6 +172,8 @@ struct DeviceReturnTests {
     private func controller(_ hardware: TrapHardware, _ list: List, log: ActivityLog) -> DeviceActionController {
         let actions = DeviceActionController(activityLog: log, hardware: hardware)
         actions.returnWatch = watch(list)
+        // Whatever the Mac running the tests has on.
+        actions.isVoiceOverRunning = { false }
         return actions
     }
 
@@ -329,6 +331,34 @@ struct DeviceReturnTests {
             Issue.record("The orange result didn't stay: \(actions.returnWaits)")
             return
         }
+    }
+
+    @Test("While VoiceOver runs a green result stays until dismissed; once it stops, the result closes")
+    func greenStaysWithVoiceOver() async throws {
+        let list = List()
+        let actions = controller(TrapHardware(), list, log: ActivityLog())
+        actions.backResultLifetime = .milliseconds(20)
+        let voiceOver = Flag(true)
+        actions.isVoiceOverRunning = { voiceOver.value }
+        list.devices = [Self.dfu(id: 33, ecid: Self.ecid, at: .now.addingTimeInterval(5))]
+
+        actions.enterDFU(device: Self.booted(at: .distantPast))
+        await actions.currentTask?.value
+        await actions.currentWaitTask?.value
+        let result = try #require(actions.returnWaits.last)
+        #expect(result.state == .back)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(actions.returnWaits.contains { $0.id == result.id })
+
+        voiceOver.value = false
+        await actions.closingTask?.value
+        #expect(!actions.returnWaits.contains { $0.id == result.id })
+    }
+
+    /// A value a test changes while the controller reads it.
+    private final class Flag {
+        var value: Bool
+        init(_ value: Bool) { self.value = value }
     }
 
     @Test("A new action on a device replaces its earlier result; another device's result stays")

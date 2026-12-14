@@ -51,6 +51,10 @@ struct DeviceDetailView: View {
         Form {
             deviceSection
 
+            // The serial number is what people come for: right under the
+            // device, above the actions (decided by Jordy on 2026-12-14).
+            identifierSection
+
             if device.isConnected {
                 if device.mode.offersPowerActions {
                     actionsSection
@@ -58,8 +62,6 @@ struct DeviceDetailView: View {
                     noActionsSection
                 }
             }
-
-            identifierSection
 
             if showsDFUSection {
                 dfuSection
@@ -76,7 +78,10 @@ struct DeviceDetailView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationSubtitle(device.modelDisplayName)
+        // The window says which device: its model, and its serial number
+        // when known, else its mode.
+        .navigationTitle(device.modelDisplayName)
+        .navigationSubtitle(knownSerial ?? "\(device.mode.rawValue) mode")
         .task { monitor.refreshTrust(deviceID: device.id) }
         // The serial number is known from the device (Recovery) or, in Normal
         // mode, once Jamf has answered; an account change looks up again.
@@ -91,18 +96,6 @@ struct DeviceDetailView: View {
         }
         // The Device menu: the same actions, on the same conditions.
         .focusedSceneValue(\.deviceActions, menuActions)
-        // A running Mac restarts at once: Restart and Enter DFU ask first,
-        // with Cancel as the default button.
-        .alert(pendingMacPowerAction.map { $0.title(for: device) } ?? "",
-               isPresented: Binding(get: { pendingMacPowerAction != nil },
-                                    set: { if !$0 { pendingMacPowerAction = nil } }),
-               presenting: pendingMacPowerAction) { action in
-            Button("Cancel", role: .cancel) {}
-                .keyboardShortcut(.defaultAction)
-            Button(action.buttonTitle, role: .destructive) { perform(action) }
-        } message: { action in
-            Text(action.message(for: device))
-        }
         .alert("Remove Trust for \(device.modelDisplayName)?", isPresented: $confirmingRemoveTrust) {
             Button("Cancel", role: .cancel) {}
             Button("Remove Trust", role: .destructive) { removeTrust() }
@@ -152,12 +145,16 @@ struct DeviceDetailView: View {
 
     /// Restart or Enter DFU from a button or the Device menu: a running Mac
     /// asks for a confirmation first, other devices go straight on (to the
-    /// administrator password).
+    /// administrator password). A running Mac restarts at once, so its
+    /// confirmation has no default button: Return does nothing, Esc cancels
+    /// (decided by Jordy on 2026-12-14).
     private func request(_ action: RunningMacPowerAction) {
-        if device.mode == .running {
-            pendingMacPowerAction = action
-        } else {
-            perform(action)
+        guard device.mode == .running else { return perform(action) }
+        pendingMacPowerAction = action
+        NoDefaultConfirmation.present(title: action.title(for: device), message: action.message(for: device),
+                                      confirmTitle: action.buttonTitle) { confirmed in
+            pendingMacPowerAction = nil
+            if confirmed { perform(action) }
         }
     }
 
@@ -826,8 +823,8 @@ struct AssetTagRow: View {
                     } label: {
                         Image(systemName: "pencil")
                             .foregroundStyle(.secondary)
-                            // the desktop minimum hit area (20 × 20 pt)
-                            .frame(minWidth: 20, minHeight: 20)
+                            // a 28 × 28 pt target, the default control size on macOS
+                            .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
@@ -934,8 +931,8 @@ struct CopyableRow: View {
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                         .foregroundStyle(copied ? .green : .secondary)
-                        // the desktop minimum hit area (20 × 20 pt)
-                        .frame(minWidth: 20, minHeight: 20)
+                        // a 28 × 28 pt target, the default control size on macOS
+                        .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
@@ -949,8 +946,8 @@ struct CopyableRow: View {
                     } label: {
                         Image(systemName: "qrcode")
                             .foregroundStyle(.secondary)
-                            // the desktop minimum hit area (20 × 20 pt)
-                            .frame(minWidth: 20, minHeight: 20)
+                            // a 28 × 28 pt target, the default control size on macOS
+                            .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
@@ -1037,6 +1034,41 @@ nonisolated enum RunningMacPowerAction: Equatable, Sendable {
         case .restart: "Restart"
         case .enterDFU: "Enter DFU"
         }
+    }
+}
+
+// MARK: - A confirmation without a default button
+
+/// An alert where Return does nothing and Esc cancels: the HIG's answer for
+/// an action people should read before confirming (Alerts › Buttons). An
+/// AppKit alert, because a SwiftUI alert picks a default button by itself.
+enum NoDefaultConfirmation {
+    /// Attached to the key window, else on its own; `completion` gets true
+    /// for the confirming button.
+    static func present(title: String, message: String, confirmTitle: String,
+                        completion: @escaping @MainActor (Bool) -> Void) {
+        let alert = makeAlert(title: title, message: message, confirmTitle: confirmTitle)
+        let handle: (NSApplication.ModalResponse) -> Void = { completion($0 == .alertFirstButtonReturn) }
+        if let window = NSApp.keyWindow, window.attachedSheet == nil {
+            alert.beginSheetModal(for: window, completionHandler: handle)
+        } else {
+            handle(alert.runModal())
+        }
+    }
+
+    /// The confirming button first (rightmost) and destructive, Cancel
+    /// beside it; neither answers Return, Cancel answers Esc.
+    static func makeAlert(title: String, message: String, confirmTitle: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        let confirm = alert.addButton(withTitle: confirmTitle)
+        confirm.hasDestructiveAction = true
+        confirm.keyEquivalent = ""
+        let cancel = alert.addButton(withTitle: "Cancel")
+        cancel.keyEquivalent = "\u{1b}"
+        return alert
     }
 }
 

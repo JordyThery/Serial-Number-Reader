@@ -12,6 +12,10 @@ struct ContentView: View {
     /// Edit › Undo puts removed rows back.
     @Environment(\.undoManager) private var undoManager
     @State private var selectedDeviceID: USBDevice.ID?
+    /// The detail column's height and the bars' own height: the bars above
+    /// the details take at most 40% of it and scroll beyond that.
+    @State private var detailHeight: CGFloat = 0
+    @State private var barsHeight: CGFloat = 0
 
     private var selectedDevice: USBDevice? {
         monitor.devices.first { $0.id == selectedDeviceID }
@@ -61,7 +65,9 @@ struct ContentView: View {
                 }
             }
             .navigationSplitViewColumnWidth(min: 300, ideal: 340)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            // At the top, where it can't be pushed off screen with the
+            // window's bottom edge (decided by Jordy on 2026-12-14).
+            .safeAreaInset(edge: .top, spacing: 0) {
                 if monitor.demo?.isOn == true {
                     DemoModeSidebarNote()
                 }
@@ -98,16 +104,28 @@ struct ContentView: View {
                 }
             }
             // In the detail column only, so it never covers the device list.
+            // At most 40% of the column; beyond that the bars scroll, so the
+            // device details always keep room (decided by Jordy on 2026-12-14).
             .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    RestoreBanner(restore: restore)
-                    DeviceReturnBanner(actions: actions)
-                    RetryWaitBar(waits: jamf.waits)
-                    RetryWaitBar(waits: appleBusiness.waits)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        RestoreBanner(restore: restore)
+                        DeviceReturnBanner(actions: actions)
+                        RetryWaitBar(waits: jamf.waits)
+                        RetryWaitBar(waits: appleBusiness.waits)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barsHeight = $0 }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                // Capped: the scroll bar stays visible, so it's clear more is below.
+                .scrollIndicators(TopBars.isCapped(content: barsHeight, column: detailHeight) ? .visible : .automatic)
+                .frame(height: TopBars.height(content: barsHeight, column: detailHeight))
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { detailHeight = $0 }
         }
-        .navigationTitle("Serial Number Reader")
+        // A short title until a device is selected; then the device's
+        // model and serial number (DeviceDetailView).
+        .navigationTitle("Devices")
         .sheet(isPresented: Bindable(updates).isPresented) {
             UpdateView()
         }
@@ -213,6 +231,25 @@ nonisolated enum DeviceSelection {
     }
 }
 
+// MARK: - Bars above the details
+
+nonisolated enum TopBars {
+    /// The share of the detail column the bars may take before they scroll.
+    static let maximumShare: CGFloat = 0.4
+
+    /// The bars' height: all of them while they fit in 40% of the column,
+    /// else 40% of it, and they scroll.
+    static func height(content: CGFloat, column: CGFloat) -> CGFloat {
+        guard column > 0 else { return content }
+        return min(content, (column * maximumShare).rounded(.down))
+    }
+
+    /// Whether the bars are taller than their share, and scroll.
+    static func isCapped(content: CGFloat, column: CGFloat) -> Bool {
+        height(content: content, column: column) < content
+    }
+}
+
 // MARK: - Retry waits
 
 /// While Jamf asked to wait before a request is tried again ("Jamf asked to
@@ -256,17 +293,17 @@ struct DemoModeSwitch: View {
     }
 }
 
-/// Below the device list in demo mode: real devices are hidden.
+/// Above the device list in demo mode: real devices are hidden.
 struct DemoModeSidebarNote: View {
     var body: some View {
         VStack(spacing: 0) {
-            Divider()
             Label("Real devices aren’t shown in Demo Mode.", systemImage: "testtube.2")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
+            Divider()
         }
         .background(.bar)
     }

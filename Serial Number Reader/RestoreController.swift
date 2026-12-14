@@ -1,7 +1,9 @@
+import AppKit
 import Foundation
 import JTKit
 import Observation
 import os
+import UserNotifications
 
 /// Runs one Restore or Revive at a time through Apple Configurator and
 /// publishes its progress. Shared app-wide: the progress banner, the quit
@@ -49,6 +51,10 @@ final class RestoreController {
 
     private(set) var job: Job?
 
+    /// Says how a job ended when the app isn't in front; nothing by
+    /// default (tests, previews). Set by the app.
+    @ObservationIgnored var notifications = RestoreNotifications.none
+
     var isRunning: Bool { job?.state == .running }
 
     /// The kind of the current (or just finished) job a list row belongs to,
@@ -83,8 +89,26 @@ final class RestoreController {
     nonisolated static func stillInDeviceMode(_ mode: DeviceMode) -> String {
         "Apple Configurator finished, but the device is still in \(mode == .dfu ? "DFU" : "Recovery") mode. Check the device and try again."
     }
-    /// The step shown while waiting for the restored device.
-    nonisolated static let waitingStep = "Waiting for the device to start up"
+    /// The step shown while waiting for the restored device: how long, as
+    /// the bar after Restart says (decided by Jordy on 2026-12-14).
+    nonisolated static func waitingStep(_ expectation: DeviceReturnExpectation) -> String {
+        "Waiting up to \(expectation.timeoutText) for the device to start up"
+    }
+    /// Said with the result after Stop Waiting: Apple Configurator finished,
+    /// the device wasn't seen yet. Not confirmed, never failed.
+    nonisolated static let stoppedWaiting =
+        "Apple Configurator finished, but the app stopped waiting before the device started up, so the restore isn’t confirmed. Check the device itself."
+
+    /// The restore's last step runs: waiting for the device to start up.
+    /// Stop Waiting (`stopWaiting`) is offered meanwhile.
+    private(set) var isWaitingForDevice = false
+    @ObservationIgnored private var deviceWaitTask: Task<DeviceReturnResult, Never>?
+
+    /// Stop Waiting: ends the wait for the restored device now; the restore
+    /// is recorded as done but not confirmed.
+    func stopWaiting() {
+        deviceWaitTask?.cancel()
+    }
 
 
     init(activityLog: ActivityLog? = nil, demo: DemoUSB? = nil,
@@ -131,6 +155,8 @@ final class RestoreController {
             return nil
         }
         refusal = nil
+        // The first restore asks whether the app may notify; later ones don't ask again.
+        notifications.askPermission()
         let stream = if simulated, let demo { demo.run(operation, ecid: ecid) } else { run(operation, ecid) }
         let demoNote: String? = simulated ? DeviceActionController.demoNote : nil
         let connection: String? = simulated ? "Demo" : nil
@@ -182,8 +208,15 @@ final class RestoreController {
                 }
                 var confirmation: String?
                 if let expectation, let returnWatch {
-                    handle(.step(Self.waitingStep))
-                    switch await returnWatch.wait(for: expectation, since: startDate) {
+                    handle(.step(Self.waitingStep(expectation)))
+                    // Its own task, so Stop Waiting ends the wait and nothing else.
+                    let wait = Task { await returnWatch.wait(for: expectation, since: startDate) }
+                    deviceWaitTask = wait
+                    isWaitingForDevice = true
+                    let result = await wait.value
+                    isWaitingForDevice = false
+                    deviceWaitTask = nil
+                    switch result {
                     case .back: break
                     case .backUnconfirmed(let text): confirmation = text
                     case .notBack(let message):
@@ -194,7 +227,7 @@ final class RestoreController {
                             throw Configurator.Failure(message: Self.stillInDeviceMode(mode))
                         }
                         confirmation = message
-                    case .stopped: throw CancellationError()
+                    case .stopped: confirmation = Self.stoppedWaiting
                     }
                 }
                 job?.state = .succeeded
@@ -205,6 +238,7 @@ final class RestoreController {
                                           note: note(confirmation), isWarning: confirmation != nil,
                                           service: "Apple Configurator", connection: connection,
                                           devices: devices, duration: elapsed())
+                notifyIfInBackground()
             } catch {
                 job?.state = .failed(error.localizedDescription)
                 append("Failed: \(error.localizedDescription)")
@@ -214,8 +248,16 @@ final class RestoreController {
                                           note: note(error.localizedDescription), failed: true,
                                           service: "Apple Configurator", connection: connection,
                                           devices: devices, duration: elapsed())
+                notifyIfInBackground()
             }
         }
+    }
+
+    /// A job that ended while the app wasn't in front: a notification, as
+    /// the banner says it (decided by Jordy on 2026-12-14).
+    private func notifyIfInBackground() {
+        guard let job, job.state != .running, !notifications.isAppActive() else { return }
+        notifications.post(job.title, job.detailText)
     }
 
     /// Clears a finished job's banner.
@@ -246,6 +288,67 @@ final class RestoreController {
         let time = Date.now.formatted(date: .omitted, time: .standard)
         job?.log.append("\(time)  \(line)")
     }
+}
+
+extension RestoreController.Job {
+    /// The banner's title, and the notification's.
+    var title: String {
+        switch (kind, state) {
+        case (.restore, .running): "Restoring \(deviceName)"
+        case (.restore, .succeeded): "Restored \(deviceName)"
+        case (.restore, .failed): "Restore of \(deviceName) failed"
+        case (.revive, .running): "Reviving \(deviceName)"
+        case (.revive, .succeeded): "Revived \(deviceName)"
+        case (.revive, .failed): "Revive of \(deviceName) failed"
+        }
+    }
+
+    /// The banner's line under the title, and the notification's text.
+    var detailText: String {
+        switch state {
+        case .running:
+            let percent = fraction.map { " · \(Int(($0 * 100).rounded()))%" } ?? ""
+            return step + percent
+        case .succeeded:
+            if let note { return note }
+            return kind == .restore
+                ? "The device is back and shows Setup Assistant."
+                : "The device restarts with its content in place."
+        case .failed(let message):
+            return message
+        }
+    }
+}
+
+// MARK: - Notifications
+
+/// A Restore or Revive takes many minutes, and people switch to other work
+/// meanwhile: when it ends while the app isn't in front, a notification says
+/// how. Permission is asked at the first restore, never at launch.
+struct RestoreNotifications {
+    var isAppActive: @MainActor () -> Bool
+    var askPermission: @MainActor () -> Void
+    var post: @MainActor (_ title: String, _ body: String) -> Void
+
+    /// Nothing asked, nothing posted: tests and previews.
+    static let none = RestoreNotifications(isAppActive: { true }, askPermission: {}, post: { _, _ in })
+
+    /// The Mac's notifications. Asking again does nothing once the person
+    /// answered; a refusal simply means no notification.
+    static let live = RestoreNotifications(
+        isAppActive: { NSApplication.shared.isActive },
+        askPermission: {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        },
+        post: { title, body in
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+    )
 }
 
 // MARK: - IPSW files

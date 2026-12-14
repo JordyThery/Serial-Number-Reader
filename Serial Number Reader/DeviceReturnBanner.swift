@@ -19,6 +19,10 @@ private struct DeviceReturnRow: View {
     let wait: DeviceActionController.ReturnWait
     let actions: DeviceActionController
 
+    /// Either holds a green result open (`DeviceActionController.holdWait`).
+    @State private var isHovered = false
+    @FocusState private var dismissFocused: Bool
+
     var body: some View {
         HStack(spacing: 10) {
             // The title says the same in words.
@@ -42,13 +46,16 @@ private struct DeviceReturnRow: View {
                     .help("Stop watching for this device; the command was already sent")
             } else {
                 Button("Dismiss") { actions.dismissWait(wait.id) }
+                    .focused($dismissFocused)
             }
         }
         .padding(12)
         .background(.regularMaterial, in: .rect(cornerRadius: 10))
         .padding([.horizontal, .top], 12)
-        // A green result closes by itself after a few seconds, not while the pointer is on it.
-        .onHover { actions.holdWait(wait.id, $0) }
+        // A green result closes by itself after a few seconds, not while the
+        // pointer is on it or its Dismiss button has keyboard focus.
+        .onHover { isHovered = $0 }
+        .onChange(of: isHovered || dismissFocused) { _, held in actions.holdWait(wait.id, held) }
         .accessibilityElement(children: .contain)
         // The wait can last minutes: VoiceOver hears how it ended.
         .onChange(of: wait.state) { old, new in

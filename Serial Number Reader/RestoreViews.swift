@@ -73,8 +73,10 @@ struct RestoreSheet: View {
             Spacer(minLength: 0)
             HStack {
                 Spacer()
+                // No default button: Return does nothing, Esc cancels
+                // (decided by Jordy on 2026-12-14).
                 Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.cancelAction)
                 // The system draws a destructive button and its dimmed state.
                 Button("Erase & Restore", role: .destructive, action: startRestore)
                     .disabled(!canRestore)
@@ -84,8 +86,6 @@ struct RestoreSheet: View {
         // Resizable: wider for a long IPSW name, taller for larger text.
         .frame(minWidth: 460, idealWidth: 500, maxWidth: 900, maxHeight: .infinity, alignment: .topLeading)
         .background(ResizableSheetWindow())
-        // Return is Cancel (the default button); Esc cancels too.
-        .onExitCommand { dismiss() }
         // Attached to the sheet, so the app's other windows stay usable.
         .fileImporter(isPresented: $choosingIPSW, allowedContentTypes: [UTType(filenameExtension: "ipsw") ?? .data]) { result in
             guard case .success(let url) = result else { return }
@@ -236,8 +236,10 @@ struct ReviveSheet: View {
             Spacer(minLength: 0)
             HStack {
                 Spacer()
+                // Revive keeps the device's content: it is the default button
+                // (Return); Esc cancels (decided by Jordy on 2026-12-14).
                 Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.cancelAction)
                 Button("Revive") {
                     guard let ecid = device.configuratorECID else { return }
                     // A refused start keeps the sheet open and says why.
@@ -249,6 +251,7 @@ struct ReviveSheet: View {
                         refusal = restore.refusal ?? "The revive couldn’t start."
                     }
                 }
+                .keyboardShortcut(.defaultAction)
                 .disabled(device.configuratorECID == nil || restore.isRunning)
             }
         }
@@ -256,8 +259,6 @@ struct ReviveSheet: View {
         // Resizable, as the Restore sheet.
         .frame(minWidth: 420, idealWidth: 460, maxWidth: 900, maxHeight: .infinity, alignment: .topLeading)
         .background(ResizableSheetWindow())
-        // Return is Cancel (the default button); Esc cancels too.
-        .onExitCommand { dismiss() }
         .restoreRefusalAlert($refusal)
     }
 }
@@ -315,9 +316,9 @@ struct RestoreBanner: View {
                     // The title says the same in words.
                     icon(for: job.state).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(title(for: job))
+                        Text(job.title)
                             .font(.headline)
-                        Text(detail(for: job))
+                        Text(job.detailText)
                             .font(.callout)
                             // the red icon beside it marks a failure; the text stays readable
                             .foregroundStyle(job.state.isFailure ? .primary : .secondary)
@@ -333,6 +334,12 @@ struct RestoreBanner: View {
                     }
                     Button(showsLog ? "Hide Log" : "Show Log") { showsLog.toggle() }
                         .buttonStyle(.link)
+                    // The last step, as the bar after Restart: the app can stop
+                    // waiting; Apple Configurator has already finished.
+                    if restore.isWaitingForDevice {
+                        Button("Stop Waiting") { restore.stopWaiting() }
+                            .help("Stop watching for the restored device; Apple Configurator has already finished")
+                    }
                     if job.state != .running {
                         Button("Dismiss") { restore.dismiss() }
                     }
@@ -356,34 +363,8 @@ struct RestoreBanner: View {
             // A restore takes minutes: VoiceOver hears how it ended.
             .onChange(of: job.state) { old, new in
                 guard old == .running, new != .running else { return }
-                AccessibilityNotification.Announcement("\(title(for: job)). \(detail(for: job))").post()
+                AccessibilityNotification.Announcement("\(job.title). \(job.detailText)").post()
             }
-        }
-    }
-
-    private func title(for job: RestoreController.Job) -> String {
-        switch (job.kind, job.state) {
-        case (.restore, .running): "Restoring \(job.deviceName)"
-        case (.restore, .succeeded): "Restored \(job.deviceName)"
-        case (.restore, .failed): "Restore of \(job.deviceName) failed"
-        case (.revive, .running): "Reviving \(job.deviceName)"
-        case (.revive, .succeeded): "Revived \(job.deviceName)"
-        case (.revive, .failed): "Revive of \(job.deviceName) failed"
-        }
-    }
-
-    private func detail(for job: RestoreController.Job) -> String {
-        switch job.state {
-        case .running:
-            let percent = job.fraction.map { " · \(Int(($0 * 100).rounded()))%" } ?? ""
-            return job.step + percent
-        case .succeeded:
-            if let note = job.note { return note }
-            return job.kind == .restore
-                ? "The device is back and shows Setup Assistant."
-                : "The device restarts with its content in place."
-        case .failed(let message):
-            return message
         }
     }
 
