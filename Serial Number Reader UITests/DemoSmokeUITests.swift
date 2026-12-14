@@ -252,9 +252,9 @@ final class DemoSmokeUITests: JTKitUITestCase {
         XCTAssertTrue(anyContaining("Identified through Apple Configurator").exists, "The DFU device isn't identified")
         XCTAssertFalse(button("Enter DFU").exists, "Enter DFU is offered in DFU")
         XCTAssertTrue(any("UDID").exists && any("ECID").exists, "No UDID or ECID in DFU")
-        // The bar above the details: back in DFU mode, then closed by itself (green results do).
-        let back = anyContaining("is back in DFU mode")
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "No “back in DFU mode” in the bar")
+        // The bar above the details: in DFU mode, then closed by itself (green results do).
+        let back = anyContaining("is in DFU mode")
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "No “is in DFU mode” in the bar")
         XCTAssertTrue(back.waitForNonExistence(timeout: 20), "The green result didn't close by itself")
         tap(button("Restart"), timeout: 10)
         selectNewestRow(until: button("Enter Recovery"))
@@ -292,6 +292,10 @@ final class DemoSmokeUITests: JTKitUITestCase {
     func test16RemoveTrust() {
         selectPretendIPhone()
         tap(button("Remove Trust"), timeout: 10)
+        // It asks first: the pairing can't be put back from here.
+        let alert = app.sheets.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "Remove Trust didn't ask first")
+        tap(alert.buttons["Remove Trust"], timeout: 10)
         XCTAssertTrue(button("Remove Trust").waitForNonExistence(timeout: 10), "Remove Trust is still offered")
     }
 

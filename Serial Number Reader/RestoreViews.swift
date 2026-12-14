@@ -22,9 +22,10 @@ struct RestoreSheet: View {
     @State private var ipswURL: URL?
     @State private var ipswInfo: IPSWInfo?
     @State private var ipswError: String?
-    /// nil while unknown (lookup failed, or a beta ipsw.me doesn't list).
-    @State private var ipswSigned: Bool?
+    /// nil until checked.
+    @State private var ipswSigned: FirmwareSigning.Status?
     @State private var checkingIPSW = false
+    @State private var choosingIPSW = false
     @State private var refusal: String?
 
     private var productType: String? { device.modelInfo?.identifier }
@@ -83,6 +84,15 @@ struct RestoreSheet: View {
         // Resizable: wider for a long IPSW name, taller for larger text.
         .frame(minWidth: 460, idealWidth: 500, maxWidth: 900, maxHeight: .infinity, alignment: .topLeading)
         .background(ResizableSheetWindow())
+        // Return is Cancel (the default button); Esc cancels too.
+        .onExitCommand { dismiss() }
+        // Attached to the sheet, so the app's other windows stay usable.
+        .fileImporter(isPresented: $choosingIPSW, allowedContentTypes: [UTType(filenameExtension: "ipsw") ?? .data]) { result in
+            guard case .success(let url) = result else { return }
+            ipswURL = url
+            Task { await checkIPSW(url) }
+        }
+        .fileDialogMessage("Choose an IPSW for \(device.modelDisplayName)")
         .task { await loadLatest() }
         .restoreRefusalAlert($refusal)
     }
@@ -114,13 +124,17 @@ struct RestoreSheet: View {
                 TintedLabel("\(osName) \(info.productVersion) (\(info.buildVersion)) — supports this device",
                             systemImage: "checkmark.circle.fill", tint: .green)
                 switch ipswSigned {
-                case .some(true):
+                case .signed:
                     Label("Signed by Apple", systemImage: "checkmark.seal")
                         .foregroundStyle(.secondary)
-                case .some(false):
+                case .notSigned:
                     TintedLabel("No longer signed by Apple — the restore would fail", systemImage: "xmark.seal.fill", tint: .red)
-                case .none:
+                case .notListed:
                     Label("Signing status unknown (betas aren’t listed) — Apple decides when the restore starts",
+                          systemImage: "questionmark.circle")
+                        .foregroundStyle(.secondary)
+                case .notChecked, nil:
+                    Label("Signing status couldn’t be checked; check the internet connection — Apple decides when the restore starts",
                           systemImage: "questionmark.circle")
                         .foregroundStyle(.secondary)
                 }
@@ -135,7 +149,7 @@ struct RestoreSheet: View {
         case .latest:
             return true
         case .ipsw:
-            return ipswURL != nil && ipswInfo != nil && ipswError == nil && ipswSigned != false && !checkingIPSW
+            return ipswURL != nil && ipswInfo != nil && ipswError == nil && ipswSigned != .notSigned && !checkingIPSW
         }
     }
 
@@ -145,13 +159,7 @@ struct RestoreSheet: View {
     }
 
     private func chooseIPSW() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "ipsw") ?? .data]
-        panel.allowsMultipleSelection = false
-        panel.message = "Choose an IPSW for \(device.modelDisplayName)"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        ipswURL = url
-        Task { await checkIPSW(url) }
+        choosingIPSW = true
     }
 
     /// Rejects an IPSW for another model or one Apple no longer signs before
@@ -248,6 +256,8 @@ struct ReviveSheet: View {
         // Resizable, as the Restore sheet.
         .frame(minWidth: 420, idealWidth: 460, maxWidth: 900, maxHeight: .infinity, alignment: .topLeading)
         .background(ResizableSheetWindow())
+        // Return is Cancel (the default button); Esc cancels too.
+        .onExitCommand { dismiss() }
         .restoreRefusalAlert($refusal)
     }
 }
@@ -302,7 +312,8 @@ struct RestoreBanner: View {
         if let job = restore.job {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    icon(for: job.state)
+                    // The title says the same in words.
+                    icon(for: job.state).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title(for: job))
                             .font(.headline)
@@ -310,7 +321,9 @@ struct RestoreBanner: View {
                             .font(.callout)
                             // the red icon beside it marks a failure; the text stays readable
                             .foregroundStyle(job.state.isFailure ? .primary : .secondary)
-                            .lineLimit(2)
+                            // A failure says what went wrong: never cut off.
+                            // The running step keeps the bar steady.
+                            .lineLimit(job.state.isFailure ? nil : 2)
                     }
                     Spacer()
                     // Steps without a measurable percentage get a spinner;

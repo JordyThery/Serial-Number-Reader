@@ -79,9 +79,6 @@ final class RestoreController {
     /// again; nil doesn't wait (previews and most tests). Set by the app.
     @ObservationIgnored var returnWatch: DeviceReturnWatch?
 
-    /// Said after a Mac's restore: a Mac that starts up doesn't appear on USB.
-    nonisolated static let macNotFollowed =
-        "A Mac that starts up doesn’t appear on USB, so the app can’t confirm it came back. Check the Mac itself."
     /// After a Restore that cfgutil reported as done, the device is still in Recovery or DFU mode.
     nonisolated static func stillInDeviceMode(_ mode: DeviceMode) -> String {
         "Apple Configurator finished, but the device is still in \(mode == .dfu ? "DFU" : "Recovery") mode. Check the device and try again."
@@ -108,7 +105,8 @@ final class RestoreController {
     ///
     /// - Parameters:
     ///   - serialNumber: named in the activity log, when known.
-    ///   - isMac: a Mac, whose return after a Restore can't be seen on USB.
+    ///   - isMac: a Mac: back once it appears in Running mode; it may stay
+    ///     out of sight, so not seeing it isn't a failure.
     ///   - mayBeMac: a device whose model isn't known, in Recovery or DFU: it
     ///     may be a Mac, so not seeing it after a Restore isn't a failure
     ///     (unless it's still on USB in Recovery or DFU mode).
@@ -164,7 +162,8 @@ final class RestoreController {
         let startDate = Date.now
         // After a Restore, success only once the same device has started up
         // (not after a Revive: a device with a passcode stays off USB until unlocked).
-        let expectation: DeviceReturnExpectation? = kind == .restore && !isMac ? .restore(ecid: ecid, mayBeMac: mayBeMac) : nil
+        let expectation: DeviceReturnExpectation? = kind == .restore
+            ? .restore(ecid: ecid, isMac: isMac, mayBeMac: mayBeMac) : nil
         func elapsed() -> TimeInterval {
             let duration = started.duration(to: .now)
             return Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
@@ -182,9 +181,7 @@ final class RestoreController {
                     handle(event)
                 }
                 var confirmation: String?
-                if kind == .restore, isMac {
-                    confirmation = Self.macNotFollowed
-                } else if let expectation, let returnWatch {
+                if let expectation, let returnWatch {
                     handle(.step(Self.waitingStep))
                     switch await returnWatch.wait(for: expectation, since: startDate) {
                     case .back: break
@@ -324,14 +321,27 @@ nonisolated enum FirmwareSigning {
     /// signed release, so demo mode never asks ipsw.me.
     static let demoLatest = Firmware(version: "26.0", build: "23A0042", signed: true)
 
-    /// Whether a specific build is signed for the model; nil when unknown.
+    /// A specific build's signing status, as far as ipsw.me knows it.
+    enum Status: Equatable, Sendable {
+        case signed
+        case notSigned
+        /// ipsw.me doesn't list the build (a beta, for one).
+        case notListed
+        /// ipsw.me couldn't be asked: offline, a timeout, a server error.
+        case notChecked
+    }
+
+    /// Whether a specific build is signed for the model.
     /// - Parameter pretendDevice: the pretend iPhone (demo mode): no lookup, signed.
-    static func isSigned(productType: String, build: String, pretendDevice: Bool = false) async -> Bool? {
-        if pretendDevice { return true }
-        guard let url = URL(string: "https://api.ipsw.me/v4/ipsw/\(productType)/\(build)") else { return nil }
+    static func isSigned(productType: String, build: String, pretendDevice: Bool = false) async -> Status {
+        if pretendDevice { return .signed }
+        guard let url = URL(string: "https://api.ipsw.me/v4/ipsw/\(productType)/\(build)") else { return .notChecked }
         struct Response: Decodable { let signed: Bool }
-        guard let response: Response = await fetch(url) else { return nil }
-        return response.signed
+        switch await answer(url) as Answer<Response> {
+        case .value(let response): return response.signed ? .signed : .notSigned
+        case .notFound: return .notListed
+        case .unreachable: return .notChecked
+        }
     }
 
     /// The newest signed release for the model; nil when unknown.
@@ -350,14 +360,29 @@ nonisolated enum FirmwareSigning {
     }
 
     private static func fetch<T: Decodable>(_ url: URL) async -> T? {
+        if case .value(let value) = await answer(url) as Answer<T> { return value }
+        return nil
+    }
+
+    private enum Answer<T> {
+        case value(T)
+        /// HTTP 404: ipsw.me doesn't list it.
+        case notFound
+        /// Anything else that isn't an answer.
+        case unreachable
+    }
+
+    private static func answer<T: Decodable>(_ url: URL) async -> Answer<T> {
         // Under tests (the unit-test host, a sandbox run) no public lookups:
         // the answer is "unknown".
-        guard !TestRun.isActive else { return nil }
+        guard !TestRun.isActive else { return .unreachable }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200
-        else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
+              let status = (response as? HTTPURLResponse)?.statusCode
+        else { return .unreachable }
+        if status == 404 { return .notFound }
+        guard status == 200, let value = try? JSONDecoder().decode(T.self, from: data) else { return .unreachable }
+        return .value(value)
     }
 }

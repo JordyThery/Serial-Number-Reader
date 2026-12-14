@@ -220,7 +220,12 @@ struct JamfNetworkTests {
         let client = try JamfService(configuration: config, recorder: recorder(server, ActivityLog(), service: "Jamf Platform API"))
 
         let error = await #expect(throws: JamfPlatform.APIError.self) { try await client.testConnection() }
+        // Since JTKit 1.16.0 a refused sign-in reads as one plain sentence, then the hints.
+        #expect(error?.message().hasPrefix("Sign-in failed: the client ID or secret isn’t accepted.") == true)
+        #expect(error?.message().contains("HTTP 401") == false)
         #expect(error?.message().contains("Check the client ID, client secret and region. Jamf Account integrations expire after six months.") == true)
+        // The status stays in the technical text.
+        #expect(error?.technicalMessage().contains("401") == true)
     }
 
     @Test("Asset tag saves are retried after a server error")

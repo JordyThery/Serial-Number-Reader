@@ -27,6 +27,11 @@ final class USBDeviceMonitor {
     /// The real devices; always empty in demo mode.
     private var realDevices: [USBDevice] = []
 
+    /// Rows removed because the same device came back as another row in
+    /// another mode (`mergeModeChange`): old row → new row, so a selected
+    /// row's selection moves to the new one.
+    @ObservationIgnored private(set) var replacements: [USBDevice.ID: USBDevice.ID] = [:]
+
     /// Whether IOKit is being watched (never in demo mode).
     var isWatchingUSB: Bool { notifyPort != nil }
 
@@ -37,17 +42,24 @@ final class USBDeviceMonitor {
     let demo: DemoUSB?
     @ObservationIgnored private var isStarted = false
 
-    static let appleVendorID = 0x05AC
-    static let dfuProductID = 0x1227
+    nonisolated static let appleVendorID = 0x05AC
+    nonisolated static let dfuProductID = 0x1227
     /// Newer devices (observed: iPhone 17e / USB-C era on macOS 26) enumerate
     /// in DFU mode as a vendor-specific "Debug USB" function instead of the
     /// classic DFU device. It carries no serial-number descriptor at all —
     /// no CPID/BDID/ECID — and user-client access requires a private Apple
     /// entitlement, so only its presence can be detected.
-    static let debugUSBProductID = 0x1881
-    static let recoveryProductID = 0x1281
+    nonisolated static let debugUSBProductID = 0x1881
+    nonisolated static let recoveryProductID = 0x1281
     /// Product-ID range used by normally booted iPhones/iPads/iPods.
-    static let normalModeProductIDs = 0x1290...0x12AF
+    nonisolated static let normalModeProductIDs = 0x1290...0x12AF
+    /// A running Apple silicon Mac on a USB-C cable to this Mac (macOS, the
+    /// login window, Setup Assistant, macOS Recovery: all the same). 0x1905
+    /// verified on hardware 2026-12-14; 0x1903 reported publicly for an M1
+    /// MacBook Air. Only together with the USB name `macProductName`.
+    nonisolated static let runningMacProductIDs = 0x1901...0x1905
+    /// The USB product name of a running or restoring Mac.
+    nonisolated static let macProductName = "Mac"
 
     @ObservationIgnored private var notifyPort: IONotificationPortRef?
     @ObservationIgnored private var addedIterator: io_iterator_t = 0
@@ -150,6 +162,7 @@ final class USBDeviceMonitor {
         if let notifyPort { IONotificationPortDestroy(notifyPort) }
         notifyPort = nil
         realDevices.removeAll()
+        replacements.removeAll()
     }
 
     /// Matching dictionary for USB devices.
@@ -193,6 +206,8 @@ final class USBDeviceMonitor {
                 updated.modelInfo = existing.modelInfo
                 updated.isTrusted = existing.isTrusted
             }
+            // Only ever set on an ECID match; the row it came from is gone.
+            updated.serialFromEarlierMode = existing.serialFromEarlierMode
             realDevices[index] = updated
         } else {
             // Drop this device's own stale disconnected rows so a
@@ -214,7 +229,41 @@ final class USBDeviceMonitor {
             if device.mode == .dfu {
                 identifyWithConfigurator(deviceID: device.id)
             }
+            mergeModeChange(of: device.id)
         }
+    }
+
+    /// A running Mac and a DFU device with the same ECID are one Mac that
+    /// changed mode (Enter DFU, or Restart from DFU): the earlier row is
+    /// removed instead of staying as Disconnected, and a DFU row takes the
+    /// serial number the running Mac reported (DFU mode shows none). Only on
+    /// an ECID match: a DFU device without one keeps its own row, and no
+    /// serial is carried over. Called when a row arrives and when Apple
+    /// Configurator gives a DFU row its ECID.
+    func mergeModeChange(of deviceID: USBDevice.ID) {
+        guard let index = realDevices.firstIndex(where: { $0.id == deviceID }),
+              let ecid = realDevices[index].normalizedECID
+        else { return }
+        let earlierMode: DeviceMode
+        switch realDevices[index].mode {
+        case .dfu: earlierMode = .running
+        case .running: earlierMode = .dfu
+        case .normal, .recovery, .restoring: return
+        }
+        let earlier = realDevices.filter {
+            $0.id != deviceID && $0.mode == earlierMode && $0.normalizedECID == ecid
+        }
+        guard !earlier.isEmpty else { return }
+        if realDevices[index].mode == .dfu, realDevices[index].serialNumber == nil,
+           let serial = earlier.lazy.compactMap(\.serialNumber).first {
+            realDevices[index].serialFromEarlierMode = serial
+        }
+        if realDevices[index].modelInfo == nil {
+            realDevices[index].modelInfo = earlier.lazy.compactMap(\.modelInfo).first
+        }
+        let earlierIDs = Set(earlier.map(\.id))
+        for id in earlierIDs { replacements[id] = deviceID }
+        realDevices.removeAll { earlierIDs.contains($0.id) }
     }
 
     /// A real device was unplugged (from IOKit, or a test). The entry stays
@@ -295,6 +344,7 @@ final class USBDeviceMonitor {
                 let listed = (try? await BlockingWork.run { try hardware.listConfiguratorDevices() }) ?? []
                 if let match = Self.configuratorMatch(in: listed, locationID: device.locationID, ecid: device.ecid) {
                     apply(match, toDeviceID: deviceID)
+                    mergeModeChange(of: deviceID)
                     return
                 }
             }
@@ -343,15 +393,50 @@ final class USBDeviceMonitor {
     // MARK: - Cached entries
 
     /// Removes a cached (disconnected) entry. Connected devices can't be
-    /// removed — they would immediately reappear.
-    func removeFromList(_ id: USBDevice.ID) {
+    /// removed — they would immediately reappear. With `undoManager`,
+    /// Edit › Undo puts it back: it may be the only record of that device.
+    func removeFromList(_ id: USBDevice.ID, undoManager: UndoManager? = nil) {
+        registerUndo(removing: { $0.id == id && !$0.isConnected }, "Remove from List", undoManager)
         if let demo, demo.isOn { return demo.removeFromList(id) }
         realDevices.removeAll { $0.id == id && !$0.isConnected }
     }
 
-    func clearDisconnected() {
+    func clearDisconnected(undoManager: UndoManager? = nil) {
+        registerUndo(removing: { !$0.isConnected }, "Clear Disconnected", undoManager)
         if let demo, demo.isOn { return demo.clearDisconnected() }
         realDevices.removeAll { !$0.isConnected }
+    }
+
+    /// Before rows are removed: lets `undoManager` put them back at their places.
+    private func registerUndo(removing shouldRemove: (USBDevice) -> Bool, _ actionName: String,
+                              _ undoManager: UndoManager?) {
+        let removed = devices.enumerated().filter { shouldRemove($0.element) }
+            .map { RemovedRow(index: $0.offset, device: $0.element) }
+        guard let undoManager, !removed.isEmpty else { return }
+        let inDemo = demo?.isOn == true
+        undoManager.registerUndo(withTarget: self) { monitor in
+            // Undo runs on the main thread.
+            MainActor.assumeIsolated { monitor.putBack(removed, inDemo: inDemo) }
+        }
+        undoManager.setActionName(actionName)
+    }
+
+    struct RemovedRow: Sendable {
+        let index: Int
+        let device: USBDevice
+    }
+
+    /// Undo of Remove from List and Clear Disconnected: the rows back where
+    /// they were. Not into the other list once demo mode was switched.
+    private func putBack(_ rows: [RemovedRow], inDemo: Bool) {
+        guard (demo?.isOn == true) == inDemo else { return }
+        for row in rows where !devices.contains(where: { $0.id == row.device.id }) {
+            if let demo, inDemo {
+                demo.putBack(row.device, at: row.index)
+            } else {
+                realDevices.insert(row.device, at: min(row.index, realDevices.count))
+            }
+        }
     }
 
     var hasDisconnectedDevices: Bool {
@@ -380,6 +465,48 @@ final class USBDeviceMonitor {
             serialDescriptor=\(serialString ?? "nil", privacy: .private)
             """)
         let location = (property("locationID", of: service) as NSNumber?).map { UInt32(truncatingIfNeeded: $0.int64Value) }
+        let device = Self.device(
+            entryID: entryID, productID: productID, productName: productName, serialString: serialString,
+            registryECID: (property("UsbAppleDeviceECID", of: service) as NSNumber?)?.uint64Value,
+            deviceVersion: property("bcdDevice", of: service), locationID: location)
+        if device == nil {
+            logger.debug("Ignoring non-device Apple accessory pid=0x\(String(productID, radix: 16), privacy: .public)")
+        }
+        return device
+    }
+
+    /// What an Apple USB device is, from what the IORegistry lists for it
+    /// (made-up values in tests); nil for an accessory (keyboard, hub, …).
+    nonisolated static func device(entryID: UInt64, productID: Int, productName: String?, serialString: String?,
+                                   registryECID: UInt64?, deviceVersion: Int?, locationID location: UInt32?) -> USBDevice? {
+        let isMacName = productName?.trimmingCharacters(in: .whitespaces) == macProductName
+        let ecid = registryECID.map { String(format: "%016llX", $0) }
+        // Only for a device named "Mac": another device's version isn't a Mac model.
+        let macModel = isMacName ? deviceVersion.flatMap { ModelDatabase.shared.mac(usbDeviceVersion: $0) } : nil
+
+        if isMacName, runningMacProductIDs.contains(productID) {
+            // A running Mac: its serial number is the USB serial string.
+            let serial = serialString?.trimmingCharacters(in: .whitespacesAndNewlines)
+            var device = USBDevice(
+                id: entryID, mode: .running, productID: productID, usbProductName: productName,
+                descriptor: nil, udid: nil, modelInfo: macModel,
+                locationID: location, connectedAt: .now)
+            device.usbSerialNumber = serial?.isEmpty == false ? serial : nil
+            device.registryECID = ecid
+            return device
+        }
+        if productID == DeviceReturnWatch.restoreOSProductID {
+            // Any device in the restore OS (a Mac, iPhone or iPad), whoever
+            // runs the restore: no actions, no lockdown read (decided by
+            // Jordy, 2026-12-14). The serial string holds its chip ID and
+            // ECID (a UDID), which links it to the restore this app runs.
+            var device = USBDevice(
+                id: entryID, mode: .restoring, productID: productID, usbProductName: productName,
+                descriptor: nil, udid: serialString.flatMap(DescriptorParser.normalizedUDID), modelInfo: macModel,
+                locationID: location, connectedAt: .now)
+            device.registryECID = ecid
+            return device
+        }
 
         switch productID {
         case Self.dfuProductID, Self.recoveryProductID, Self.debugUSBProductID:
@@ -398,10 +525,7 @@ final class USBDeviceMonitor {
             // (keyboards, hubs, trackpads, …) is ignored.
             let lowercasedName = productName?.lowercased() ?? ""
             let looksLikeDevice = lowercasedName.contains("iphone") || lowercasedName.contains("ipad")
-            guard Self.normalModeProductIDs.contains(productID) || looksLikeDevice else {
-                logger.debug("Ignoring non-device Apple accessory pid=0x\(String(productID, radix: 16), privacy: .public)")
-                return nil
-            }
+            guard Self.normalModeProductIDs.contains(productID) || looksLikeDevice else { return nil }
             let udid = serialString.flatMap(DescriptorParser.normalizedUDID)
             return USBDevice(
                 id: entryID, mode: .normal, productID: productID,

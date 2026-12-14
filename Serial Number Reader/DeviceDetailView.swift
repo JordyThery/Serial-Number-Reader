@@ -38,13 +38,25 @@ struct DeviceDetailView: View {
     /// can't be found (a hub, a dock, an Intel Mac); nil when they can.
     /// Read by the timer in `body`, never while drawing; refused until read.
     @State private var portRefusal: USBCPort.Refusal? = .portUnknown
+    /// Restart or Enter DFU asked for a running Mac, waiting for the
+    /// confirmation (from the buttons and the Device menu alike).
+    @State private var pendingMacPowerAction: RunningMacPowerAction?
+    /// Remove Trust asked for, waiting for the confirmation: it can't be
+    /// undone from here (from the button and the Device menu alike).
+    @State private var confirmingRemoveTrust = false
+    /// Edit › Undo puts a removed row back.
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         Form {
             deviceSection
 
             if device.isConnected {
-                actionsSection
+                if device.mode.offersPowerActions {
+                    actionsSection
+                } else {
+                    noActionsSection
+                }
             }
 
             identifierSection
@@ -79,14 +91,34 @@ struct DeviceDetailView: View {
         }
         // The Device menu: the same actions, on the same conditions.
         .focusedSceneValue(\.deviceActions, menuActions)
+        // A running Mac restarts at once: Restart and Enter DFU ask first,
+        // with Cancel as the default button.
+        .alert(pendingMacPowerAction.map { $0.title(for: device) } ?? "",
+               isPresented: Binding(get: { pendingMacPowerAction != nil },
+                                    set: { if !$0 { pendingMacPowerAction = nil } }),
+               presenting: pendingMacPowerAction) { action in
+            Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+            Button(action.buttonTitle, role: .destructive) { perform(action) }
+        } message: { action in
+            Text(action.message(for: device))
+        }
+        .alert("Remove Trust for \(device.modelDisplayName)?", isPresented: $confirmingRemoveTrust) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove Trust", role: .destructive) { removeTrust() }
+        } message: {
+            Text("The pairing is removed on this Mac and on the device. To use Enter Recovery again on iOS 27 and later, unlock the device, tap Trust and enter its passcode.")
+        }
         // Which USB-C port the device is on, read again every few seconds:
         // a port that reported no connection a moment ago may now (the
         // check runs again before the password, and again as root).
         // Restarted when the row is marked disconnected, so a gone device isn't asked.
         .task(id: PortCheckKey(deviceID: device.id, isConnected: device.isConnected)) {
             while !Task.isCancelled {
-                portRefusal = device.isConnected ? actions.portRefusal(for: device) : nil
-                guard device.isConnected else { return }
+                // A restoring device gets no actions, so its port isn't read.
+                let checks = device.isConnected && device.mode.offersPowerActions
+                portRefusal = checks ? actions.portRefusal(for: device) : nil
+                guard checks else { return }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -96,19 +128,44 @@ struct DeviceDetailView: View {
     /// isn't shown or is dimmed, and for every device action while the
     /// Restore or Revive sheet is open.
     private var menuActions: DeviceMenuActions {
-        let can = availability(sheetOpen: showingRestore || showingRevive)
+        let can = availability(sheetOpen: showingRestore || showingRevive || pendingMacPowerAction != nil
+                               || confirmingRemoveTrust)
         let deviceID = device.id
         return DeviceMenuActions(
             enterRecovery: can.enterRecovery ? { actions.enterRecovery(device: device) } : nil,
             bootToNormal: can.bootToNormal ? { actions.bootToNormal(device: device) } : nil,
-            restart: can.restart ? { actions.restart(device: device) } : nil,
-            enterDFU: can.enterDFU ? { actions.enterDFU(device: device) } : nil,
+            restart: can.restart ? { request(.restart) } : nil,
+            enterDFU: can.enterDFU ? { request(.enterDFU) } : nil,
             restore: can.restore ? { showingRestore = true } : nil,
             revive: can.restore ? { showingRevive = true } : nil,
-            removeTrust: can.removeTrust ? { actions.removeTrust(device: device) { monitor.markUntrusted(deviceID: deviceID) } } : nil,
+            removeTrust: can.removeTrust ? { confirmingRemoveTrust = true } : nil,
             retryLookup: can.retryLookup ? { retryLookups() } : nil,
-            removeFromList: can.removeFromList ? { monitor.removeFromList(deviceID) } : nil
+            removeFromList: can.removeFromList ? { monitor.removeFromList(deviceID, undoManager: undoManager) } : nil
         )
+    }
+
+    /// Remove Trust, once confirmed.
+    private func removeTrust() {
+        let deviceID = device.id
+        actions.removeTrust(device: device) { monitor.markUntrusted(deviceID: deviceID) }
+    }
+
+    /// Restart or Enter DFU from a button or the Device menu: a running Mac
+    /// asks for a confirmation first, other devices go straight on (to the
+    /// administrator password).
+    private func request(_ action: RunningMacPowerAction) {
+        if device.mode == .running {
+            pendingMacPowerAction = action
+        } else {
+            perform(action)
+        }
+    }
+
+    private func perform(_ action: RunningMacPowerAction) {
+        switch action {
+        case .restart: actions.restart(device: device)
+        case .enterDFU: actions.enterDFU(device: device)
+        }
     }
 
     /// Which actions are possible now, for the buttons and the Device menu.
@@ -199,18 +256,20 @@ struct DeviceDetailView: View {
                     .help("Reboot this device out of Recovery into normal operation")
                 }
 
-                Button {
-                    actions.restart(device: device)
-                } label: {
-                    Label("Restart", systemImage: "restart")
+                if offers.restart {
+                    Button {
+                        request(.restart)
+                    } label: {
+                        Label("Restart", systemImage: "restart")
+                    }
+                    .disabled(!can.restart)
+                    .help(portRefusal?.shortReason
+                          ?? "Force-restart over this device’s USB-C port — requires an administrator password")
                 }
-                .disabled(!can.restart)
-                .help(portRefusal?.shortReason
-                      ?? "Force-restart over this device’s USB-C port — requires an administrator password")
 
                 if offers.enterDFU {
                     Button {
-                        actions.enterDFU(device: device)
+                        request(.enterDFU)
                     } label: {
                         Label("Enter DFU", systemImage: "bolt.horizontal")
                     }
@@ -239,8 +298,7 @@ struct DeviceDetailView: View {
 
                 if offers.removeTrust {
                     Button {
-                        let deviceID = device.id
-                        actions.removeTrust(device: device) { monitor.markUntrusted(deviceID: deviceID) }
+                        confirmingRemoveTrust = true
                     } label: {
                         Label("Remove Trust", systemImage: "lock.open.trianglebadge.exclamationmark")
                     }
@@ -250,8 +308,9 @@ struct DeviceDetailView: View {
                           : Configurator.notInstalledHelp)
                 }
 
-                if actions.runningAction != nil {
+                if let running = actions.runningAction {
                     ProgressView().controlSize(.small)
+                        .accessibilityLabel("\(running.title) in progress")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -265,7 +324,8 @@ struct DeviceDetailView: View {
                 macDFUTips
             }
 
-            if let error = actions.lastError {
+            // Only on the device it is about, not on whichever one is selected.
+            if let error = actions.lastError, actions.lastErrorTarget?.isSameDevice(as: .init(device)) == true {
                 TintedLabel(error, systemImage: "xmark.octagon.fill", tint: .red)
                     .font(.caption)
             }
@@ -278,12 +338,34 @@ struct DeviceDetailView: View {
         }
     }
 
+    /// A restoring device: no buttons, and why.
+    private var noActionsSection: some View {
+        Section("Actions") {
+            Label(Self.noActionsText(for: device), systemImage: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The footer of a running Mac's actions (Restart and Enter DFU), and why
+    /// a restoring device has none (named as what it is). The other modes
+    /// have their own footer (`actionsFooterText`), so they get "".
+    nonisolated static func noActionsText(for device: USBDevice) -> String {
+        switch device.mode {
+        case .running:
+            "Restart and Enter DFU need the Mac’s own USB-C port, connected directly to this Mac, and an administrator password. The Mac restarts at once, without shutting down."
+        case .restoring:
+            "This \(device.kindName) is being restored. Serial Number Reader sends it nothing over USB, whichever app runs the restore."
+        case .normal, .recovery, .dfu:
+            ""
+        }
+    }
+
     /// Shown when the device refused Enter Recovery because it doesn't trust
     /// this Mac (iOS 27 and later).
     private var trustGuidance: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("On iOS 27 and later, Enter Recovery only works from a Mac this device trusts.",
-                  systemImage: "lock.shield")
+            Label(DeviceActionController.trustRequiredText, systemImage: "lock.shield")
                 .font(.callout.weight(.semibold))
             Text("Unlock the device, tap Trust and enter its passcode, then click Enter Recovery again. Or enter Recovery mode with the buttons:")
                 .font(.callout)
@@ -342,6 +424,8 @@ struct DeviceDetailView: View {
             "Restore erases the device; Revive keeps its content. Both use Apple Configurator. Restart and Enter DFU need a USB-C device and an administrator password."
         case .dfu:
             "Restore erases the device; Revive keeps its content. Both use Apple Configurator. Restart needs a USB-C device and an administrator password."
+        case .running, .restoring:
+            Self.noActionsText(for: device)
         }
         if let portRefusal {
             text += " Restart and Enter DFU are off: " + portRefusal.message
@@ -361,6 +445,11 @@ struct DeviceDetailView: View {
             } else if device.mode == .recovery {
                 LabeledContent("Serial Number") {
                     Text(USBDevice.noSRNM)
+                        .foregroundStyle(.secondary)
+                }
+            } else if device.mode == .restoring {
+                LabeledContent("Serial Number") {
+                    Text(USBDevice.notReadableWhileRestoring)
                         .foregroundStyle(.secondary)
                 }
             } else if device.mode == .dfu, device.jamfQuery == nil {
@@ -409,7 +498,11 @@ struct DeviceDetailView: View {
 
     private var dfuSection: some View {
         Section(recoveryModeSteps.isEmpty ? "DFU Mode" : "Exit DFU → Enter Recovery Mode") {
-            if device.isOpaqueDFU {
+            if device.serialFromEarlierMode != nil {
+                Text(Self.carriedSerialNote(for: device))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else if device.isOpaqueDFU {
                 if device.configurator != nil {
                     Text("Identified through Apple Configurator. Its serial number isn’t available over USB in DFU mode — it comes from Jamf when the device is enrolled, or appears in Recovery mode.")
                         .font(.callout)
@@ -432,9 +525,17 @@ struct DeviceDetailView: View {
     }
 
     /// A Mac in DFU gets no button steps, so its section only has the
-    /// Configurator note, if any.
+    /// Configurator note, or where its serial number came from.
     private var showsDFUSection: Bool {
-        device.mode == .dfu && (!recoveryModeSteps.isEmpty || device.isOpaqueDFU)
+        device.mode == .dfu
+            && (!recoveryModeSteps.isEmpty || device.isOpaqueDFU || device.serialFromEarlierMode != nil)
+    }
+
+    /// The DFU Mode note of a Mac whose serial number came from its running
+    /// row (the same ECID).
+    nonisolated static func carriedSerialNote(for device: USBDevice) -> String {
+        (device.configurator != nil ? "Identified through Apple Configurator. " : "")
+            + "The serial number came from the Mac before it entered DFU mode, matched by its ECID; DFU mode itself doesn’t report one."
     }
 
     // MARK: Descriptor
@@ -656,7 +757,10 @@ struct DeviceDetailView: View {
                 }
             }
             Spacer()
-            retryButton
+            // Hidden while the asset tag is edited, as Device › Retry Lookup is dimmed.
+            if !editingAssetTag {
+                retryButton
+            }
         }
     }
 
@@ -732,6 +836,11 @@ struct AssetTagRow: View {
                 }
             }
         }
+        // Rebuilt while the editor is open (the record was read again): start
+        // from the saved tag, never from an empty field that would clear it.
+        .onAppear {
+            if isEditing { draft = record.assetTag ?? "" }
+        }
 
         if let errorMessage {
             TintedLabel(errorMessage, systemImage: "xmark.octagon.fill", tint: .red)
@@ -746,11 +855,26 @@ struct AssetTagRow: View {
         Task {
             if let error = await jamf.saveAssetTag(draft, record: record, for: device) {
                 errorMessage = error
+                VoiceOver.announce(error, important: true)
             } else {
                 isEditing = false
+                VoiceOver.announce("Asset tag saved")
             }
             saving = false
         }
+    }
+}
+
+// MARK: - Announcements
+
+/// Speaks a result that appears without focus moving to it (an action's
+/// outcome, a save, a device arriving), in the words the screen shows.
+enum VoiceOver {
+    /// `important`: a failure, spoken before anything queued.
+    static func announce(_ text: String, important: Bool = false) {
+        var announcement = AttributedString(text)
+        announcement.accessibilitySpeechAnnouncementPriority = important ? .high : .default
+        AccessibilityNotification.Announcement(announcement).post()
     }
 }
 
@@ -802,6 +926,7 @@ struct CopyableRow: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(value, forType: .string)
                     copied = true
+                    VoiceOver.announce("Copied \(label)")
                     Task {
                         try? await Task.sleep(for: .seconds(1.5))
                         copied = false
@@ -882,6 +1007,39 @@ struct QRCodeView: View {
     }
 }
 
+// MARK: - Confirmation for a running Mac
+
+/// Restart or Enter DFU for a running Mac: it restarts at once, without
+/// shutting down, so the alert names the Mac (model and serial number) and
+/// says unsaved work is lost (decided by Jordy, 2026-12-14).
+nonisolated enum RunningMacPowerAction: Equatable, Sendable {
+    case restart
+    case enterDFU
+
+    func title(for device: USBDevice) -> String {
+        switch self {
+        case .restart: "Restart \(device.modelDisplayName)?"
+        case .enterDFU: "Put \(device.modelDisplayName) into DFU mode?"
+        }
+    }
+
+    func message(for device: USBDevice) -> String {
+        let serial = device.serialNumber.map { "Serial number \($0)." } ?? "Serial number unknown."
+        let what = switch self {
+        case .restart: "The Mac restarts at once, without shutting down."
+        case .enterDFU: "The Mac leaves macOS at once and restarts into DFU mode, without shutting down."
+        }
+        return "\(serial) \(what) If it’s in use, unsaved work is lost. An administrator password is needed."
+    }
+
+    var buttonTitle: String {
+        switch self {
+        case .restart: "Restart"
+        case .enterDFU: "Enter DFU"
+        }
+    }
+}
+
 // MARK: - Which actions are possible
 
 /// Which of a device's actions are offered (shown) and possible now, for the
@@ -891,17 +1049,23 @@ nonisolated struct DeviceActionAvailability: Equatable {
     struct Offers: Equatable {
         var enterRecovery: Bool
         var bootToNormal: Bool
+        var restart: Bool
         var enterDFU: Bool
         /// Restore and Revive.
         var restore: Bool
         var removeTrust: Bool
 
+        /// A restoring device is offered nothing, a running Mac only Restart
+        /// and Enter DFU (decided by Jordy, 2026-12-14).
         init(device: USBDevice) {
-            enterRecovery = device.mode == .normal && device.udid != nil
-            bootToNormal = device.mode == .recovery
-            enterDFU = device.mode != .dfu
-            restore = device.mode != .normal
-            removeTrust = device.mode == .normal && device.isTrusted
+            let power = device.mode.offersPowerActions
+            let other = device.mode.offersOtherUSBActions
+            enterRecovery = other && device.mode == .normal && device.udid != nil
+            bootToNormal = other && device.mode == .recovery
+            restart = power
+            enterDFU = power && device.mode != .dfu
+            restore = other && device.mode != .normal
+            removeTrust = other && device.mode == .normal && device.isTrusted
         }
     }
 
@@ -929,7 +1093,7 @@ nonisolated struct DeviceActionAvailability: Equatable {
         let vdm = ready && portRefusal == nil
         enterRecovery = ready && offers.enterRecovery
         bootToNormal = ready && offers.bootToNormal
-        restart = vdm
+        restart = vdm && offers.restart
         enterDFU = vdm && offers.enterDFU
         restore = ready && offers.restore
             && Self.restoreUnavailableReason(device: device, configuratorAvailable: configuratorAvailable) == nil
@@ -943,7 +1107,9 @@ nonisolated struct DeviceActionAvailability: Equatable {
         case .found, .notInOrganization, .failed: true
         case .notConfigured, .incomplete, .unavailable, .loading, nil: false
         }
-        retryLookup = jamfRetry || appleRetry
+        // Not while the asset tag editor is open: the lookup rebuilds the
+        // row and would reopen the editor empty, and saving that clears the tag.
+        retryLookup = (jamfRetry || appleRetry) && !editingAssetTag
         removeFromList = !device.isConnected && !editingAssetTag
     }
 

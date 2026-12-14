@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.8.0 — 2026-12-14
+
+### New
+
+- **Running Macs:** an Apple silicon Mac that is started up and connected
+  with a USB-C cable now appears in the list in **Running** mode, with its
+  serial number, ECID and model, also at the login window, in Setup Assistant
+  and in macOS Recovery. It is looked up in Jamf as a computer and in Apple
+  Business or Apple School Manager, and its asset tag can be edited.
+- **Restart and Enter DFU for a running Mac,** over its own USB-C port when it
+  is connected directly. The app asks first, naming the Mac by model and serial
+  number, because it restarts at once without shutting down.
+- After Restart or Restore, a Mac counts as back once it appears in Running
+  mode. One that doesn’t appear is reported as sent but not confirmed.
+- A Mac that switches between Running and DFU mode keeps one row in the list.
+  In DFU mode it keeps the serial number it reported while running, and is
+  looked up in Jamf by it.
+- **Undo** (Edit › Undo) puts back rows removed with Remove from List or Clear
+  Disconnected.
+- VoiceOver announces action results, devices connecting and disconnecting,
+  and the Jamf result for the selected device.
+
+### Changed
+
+- **Remove Trust** asks for confirmation first.
+- The administrator password prompt for Restart and Enter DFU says why the
+  password is needed.
+- An action’s error now shows only under the device it is about.
+- When Jamf refuses the sign-in, the message says plainly that the credentials
+  aren’t accepted; the activity log keeps the technical details.
+- When the IPSW’s signing status can’t be checked (for example while offline),
+  the Restore sheet says so instead of suggesting a beta.
+- Esc closes the Restore and Revive sheets, and choosing an IPSW no longer
+  blocks the app’s other windows. Failure messages are shown in full.
+
+### Fixed
+
+- A device in the middle of a restore, a Mac included, now shows as
+  **Restoring**, named as what it is, with no actions offered, whichever app
+  runs the restore. A Mac was shown as an iPhone in Normal mode.
+- Retry Lookup while the asset tag was being edited could empty the field, and
+  saving it then cleared the asset tag in Jamf.
+
 ## 1.7.3 — 2026-12-03
 
 ### Changed

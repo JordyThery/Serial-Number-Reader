@@ -21,7 +21,8 @@ private struct DeviceReturnRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            icon
+            // The title says the same in words.
+            icon.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.headline)
@@ -29,7 +30,8 @@ private struct DeviceReturnRow: View {
                     Text(detail)
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .lineLimit(3)
+                        // A result says what to do next: never cut off.
+                        .lineLimit(wait.state == .waiting ? 3 : nil)
                         .textSelection(.enabled)
                 }
             }
@@ -58,9 +60,9 @@ private struct DeviceReturnRow: View {
     private var title: String {
         switch wait.state {
         case .waiting: wait.waitingText
-        case .back: "\(wait.target.name) is back\(wait.expectation.modeText)"
+        case .back: "\(wait.target.name) \(wait.expectation.arrivedText)"
         case .notConfirmed: "\(wait.target.name): not confirmed"
-        case .failed: "\(wait.target.name) didn’t come back"
+        case .failed: "\(wait.target.name) \(wait.expectation.missedText)"
         }
     }
 

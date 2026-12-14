@@ -9,8 +9,8 @@ import Testing
 @Suite("Waiting for the same device to come back")
 struct DeviceReturnTests {
     /// Placeholder identifiers only.
-    private static let ecid = "001A2B3C4D5E6F70"
-    private static let otherECID = "00F0E0D0C0B0A090"
+    private nonisolated static let ecid = "001A2B3C4D5E6F70"
+    private nonisolated static let otherECID = "00F0E0D0C0B0A090"
 
     private static func booted(id: UInt64 = 0x1000_0A01, ecid: String = ecid, at date: Date = .now) -> USBDevice {
         USBDevice(id: id, mode: .normal, productID: 0x12A8, usbProductName: "iPhone", descriptor: nil,
@@ -30,6 +30,40 @@ struct DeviceReturnTests {
         USBDevice(id: id, mode: .recovery, productID: 0x1281, usbProductName: "Apple Mobile Device (Recovery Mode)",
                   descriptor: DescriptorParser.parse("CPID:8140 BDID:08 ECID:\(ecid) SRNM:[PLACEHOLDR07]"),
                   udid: nil, modelInfo: nil, connectedAt: date)
+    }
+
+    /// A running Mac (Running mode): the ECID from the IORegistry.
+    private static func running(id: UInt64, ecid: String = ecid, at date: Date = .now,
+                                modelInfo: ModelInfo? = ModelInfo(identifier: "Mac15,12", marketingName: nil)) -> USBDevice {
+        var device = USBDevice(id: id, mode: .running, productID: 0x1905, usbProductName: "Mac", descriptor: nil,
+                               udid: nil, modelInfo: modelInfo, locationID: macLocation, connectedAt: date)
+        device.usbSerialNumber = "PLACEHOLDM02"
+        device.registryECID = ecid
+        return device
+    }
+
+    /// The USB location ID of the port the running Mac is on (made up).
+    private nonisolated static let macLocation: UInt32 = 0x0010_0000
+
+    /// A "Debug USB" device in DFU mode without an ECID, at a USB location.
+    private static func debugUSB(id: UInt64, location: UInt32?, at date: Date = .now) -> USBDevice {
+        USBDevice(id: id, mode: .dfu, productID: 0x1881, usbProductName: "Debug USB", descriptor: nil,
+                  udid: nil, modelInfo: nil, locationID: location, connectedAt: date)
+    }
+
+    /// The same Mac in the restore OS (Restoring mode, 0x12AC).
+    private static func restoringMac(id: UInt64, ecid: String = ecid, at date: Date = .now) -> USBDevice {
+        var device = USBDevice(id: id, mode: .restoring, productID: 0x12AC, usbProductName: "Mac", descriptor: nil,
+                               udid: "00008122-\(ecid)", modelInfo: nil, connectedAt: date)
+        device.registryECID = ecid
+        return device
+    }
+
+    /// A Mac in Recovery mode whose model is known.
+    private static func knownMacInRecovery(id: UInt64, ecid: String = ecid) -> USBDevice {
+        USBDevice(id: id, mode: .recovery, productID: 0x1281, usbProductName: "Recovery",
+                  descriptor: DescriptorParser.parse("CPID:8122 BDID:30 ECID:\(ecid)"), udid: nil,
+                  modelInfo: ModelInfo(identifier: "Mac15,12", marketingName: nil), connectedAt: .distantPast)
     }
 
     /// A watch over a list the test changes; tiny intervals.
@@ -114,8 +148,15 @@ struct DeviceReturnTests {
     func expectedModes() {
         #expect(DeviceReturnExpectation.restart(of: Self.booted()).modes == [.normal])
         // Without a known model it may be a Mac, which starts up instead (a known model: see restartNotSeenIsNotAFailure).
-        #expect(DeviceReturnExpectation.restart(of: Self.recovery(id: 1, ecid: Self.ecid)).modes == [.recovery, .normal])
-        #expect(DeviceReturnExpectation.restart(of: Self.dfu(id: 1, ecid: Self.ecid)).modes == [.normal, .recovery])
+        #expect(DeviceReturnExpectation.restart(of: Self.recovery(id: 1, ecid: Self.ecid)).modes == [.recovery, .normal, .running])
+        #expect(DeviceReturnExpectation.restart(of: Self.dfu(id: 1, ecid: Self.ecid)).modes == [.normal, .recovery, .running])
+        // A known Mac: Running counts too, and not seeing it is never a failure.
+        #expect(DeviceReturnExpectation.restart(of: Self.knownMacInRecovery(id: 1)).modes == [.recovery, .running])
+        #expect(DeviceReturnExpectation.restart(of: Self.knownMacInRecovery(id: 1)).mayStayHidden)
+        #expect(DeviceReturnExpectation.restore(ecid: "0x1A2B3C4D5E6F70", isMac: true).modes == [.running])
+        #expect(DeviceReturnExpectation.restore(ecid: "0x1A2B3C4D5E6F70", mayBeMac: true).modes == [.normal, .running])
+        // No mode includes Restoring: the restore stage never counts.
+        #expect(!DeviceReturnExpectation.restart(of: Self.dfu(id: 1, ecid: Self.ecid)).modes.contains(.restoring))
         #expect(DeviceReturnExpectation.dfu(of: Self.booted()).modes == [.dfu])
         #expect(DeviceReturnExpectation.dfu(of: Self.booted()).timeout == .seconds(30))
         #expect(DeviceReturnExpectation.restore(ecid: "0x1A2B3C4D5E6F70").modes == [.normal])
@@ -356,7 +397,7 @@ struct DeviceReturnTests {
         #expect(hardware.calls.contains("VDM reboot 10000abc"))
     }
 
-    @Test("A Restore succeeds once the device has started up; a Mac's isn't followed")
+    @Test("A Restore succeeds once the device has started up; a Mac once it is back in Running mode")
     func restoreWaits() async throws {
         let list = List()
         let restore = RestoreController(run: { _, _ in AsyncThrowingStream { $0.finish() } })
@@ -367,11 +408,70 @@ struct DeviceReturnTests {
         #expect(restore.job?.state == .succeeded)
         #expect(restore.job?.note == nil)
 
+        // A Mac: back once the same ECID is in Running mode (Setup Assistant, checked 2026-12-14).
+        list.devices = [Self.restoringMac(id: 16, ecid: Self.otherECID), Self.running(id: 17, ecid: Self.otherECID, at: .now.addingTimeInterval(5))]
         let mac = try #require(restore.start(.restore(ipsw: nil), ecid: Configurator.cfgutilECID(Self.otherECID),
                                              deviceName: "Mac", isMac: true))
         await mac.value
         #expect(restore.job?.state == .succeeded)
-        #expect(restore.job?.note == RestoreController.macNotFollowed)
+        #expect(restore.job?.note == nil)
+    }
+
+    @Test("A restored Mac seen only in the restore stage, or not at all, is not confirmed, never back or failed")
+    func restoredMacNotSeen() async throws {
+        let list = List()
+        let log = ActivityLog()
+        let restore = RestoreController(activityLog: log, run: { _, _ in AsyncThrowingStream { $0.finish() } })
+        restore.returnWatch = DeviceReturnWatch(devices: { list.devices }, interval: .milliseconds(5),
+                                                maximumWait: .milliseconds(50))
+        // The same ECID in the restore OS (0x12AC, Restoring): not back.
+        list.devices = [Self.restoringMac(id: 18, at: .now.addingTimeInterval(5))]
+        let job = try #require(restore.start(.restore(ipsw: nil), ecid: Configurator.cfgutilECID(Self.ecid),
+                                             deviceName: "Mac", isMac: true))
+        await job.value
+        #expect(restore.job?.state == .succeeded)
+        let message = DeviceReturnExpectation.restore(ecid: Self.ecid, isMac: true).notBackMessage
+        #expect(restore.job?.note == message)
+        #expect(message.contains(DeviceReturnExpectation.macMayBeHidden))
+        #expect(!message.contains("doesn’t appear on USB"))
+        #expect(log.entries.last?.isWarning == true && log.entries.last?.isFailure == false)
+    }
+
+    @Test("After Restart a Mac is back once the same ECID is in Running mode; another Mac or the restore stage isn't")
+    func restartedMacBackInRunning() async throws {
+        let list = List()
+        let start = Date.now
+        let unknownDFU = Self.dfu(id: 1, ecid: Self.ecid, at: .distantPast)
+        let expectation = DeviceReturnExpectation.restart(of: unknownDFU, timeout: .milliseconds(150))
+
+        list.devices = [Self.running(id: 40, ecid: Self.otherECID), Self.restoringMac(id: 41)]
+        #expect(await watch(list).wait(for: expectation, since: start) == .notBack(expectation.notBackMessage))
+        list.devices.append(Self.running(id: 42))
+        #expect(await watch(list).wait(for: expectation, since: start) == .back)
+
+        // A known Mac through the action: green once it's back in Running mode.
+        let hardware = TrapHardware()
+        let log = ActivityLog()
+        let actions = controller(hardware, list, log: log)
+        list.devices = [Self.running(id: 43, at: .now.addingTimeInterval(5))]
+        actions.restart(device: Self.knownMacInRecovery(id: 0x1000_0E05))
+        await actions.currentTask?.value
+        await actions.currentWaitTask?.value
+        #expect(actions.returnWaits.last?.state == .back)
+
+        // Not seen: orange, with the accurate word about Macs, never failed.
+        list.devices = []
+        actions.returnWatch = DeviceReturnWatch(devices: { list.devices }, interval: .milliseconds(5),
+                                                maximumWait: .milliseconds(50))
+        actions.restart(device: Self.knownMacInRecovery(id: 0x1000_0E06))
+        await actions.currentTask?.value
+        await actions.currentWaitTask?.value
+        guard case .notConfirmed(let text) = actions.returnWaits.last?.state else {
+            Issue.record("Expected not confirmed: \(String(describing: actions.returnWaits.last?.state))")
+            return
+        }
+        #expect(text.hasSuffix(DeviceReturnExpectation.macMayBeHidden))
+        #expect(!log.entries.contains { $0.isFailure })
     }
 
     @Test("A Restore of a device that may be a Mac (no known model, in Recovery) that doesn't show up isn't a failure")
@@ -408,5 +508,89 @@ struct DeviceReturnTests {
                                                 deviceName: "iPhone"))
         await iPhone.value
         if case .failed = restore.job?.state {} else { Issue.record("expected a failure, got \(String(describing: restore.job?.state))") }
+    }
+
+    // MARK: A running Mac
+
+    @Test("After a running Mac's Restart: back once a Running Mac with the same ECID appears; a Mac word, never “unlock”")
+    func runningMacRestart() async {
+        let list = List()
+        let start = Date.now
+        let before = Self.running(id: 50, at: .distantPast, modelInfo: nil)
+        let expectation = DeviceReturnExpectation.restart(of: before, timeout: .milliseconds(150))
+        #expect(expectation.modes == [.running])
+        #expect(expectation.mayStayHidden)
+        #expect(!expectation.notBackMessage.contains("unlock"))
+        #expect(expectation.notBackMessage.hasSuffix(DeviceReturnExpectation.macMayBeHidden))
+
+        // The old row, another Mac, and the same Mac mid-restore: not back.
+        list.devices = [before, Self.running(id: 51, ecid: Self.otherECID), Self.restoringMac(id: 52)]
+        #expect(await watch(list).wait(for: expectation, since: start) == .notBack(expectation.notBackMessage))
+        list.devices.append(Self.running(id: 53))
+        #expect(await watch(list).wait(for: expectation, since: start) == .back)
+    }
+
+    @Test("After a running Mac's Enter DFU: green only with the same ECID; Debug USB without one is orange, naming the port")
+    func runningMacEnterDFU() async {
+        let list = List()
+        let start = Date.now
+        let before = Self.running(id: 60, at: .distantPast)
+        let expectation = DeviceReturnExpectation.dfu(of: before, timeout: .milliseconds(300))
+        #expect(expectation.modes == [.dfu])
+        #expect(expectation.locationID == Self.macLocation)
+        #expect(!expectation.mayStayHidden)
+
+        // Debug USB at the Mac's own USB location, no ECID: not confirmed, never back.
+        list.devices = [Self.debugUSB(id: 61, location: Self.macLocation)]
+        #expect(await watch(list).wait(for: expectation, since: start) == .backUnconfirmed(DeviceReturnResult.samePortNote))
+        // At another location: not confirmed either, and it says so.
+        list.devices = [Self.debugUSB(id: 62, location: 0x0020_0000)]
+        #expect(await watch(list).wait(for: expectation, since: start) == .backUnconfirmed(DeviceReturnResult.otherPortNote))
+        // Identified by Apple Configurator with the same ECID: back.
+        var identified = Self.debugUSB(id: 63, location: Self.macLocation)
+        identified.configurator = ConfiguratorDevice(ecid: Configurator.cfgutilECID(Self.ecid), udid: nil,
+                                                     deviceType: "Mac15,12", locationID: nil)
+        list.devices = [identified]
+        #expect(await watch(list).wait(for: expectation, since: start) == .back)
+        // With another ECID: not this Mac.
+        identified.configurator = ConfiguratorDevice(ecid: Configurator.cfgutilECID(Self.otherECID), udid: nil,
+                                                     deviceType: "Mac15,12", locationID: nil)
+        list.devices = [identified]
+        #expect(await watch(list).wait(for: expectation, since: start) == .notBack(expectation.notBackMessage))
+
+        // The location note is only for a running Mac.
+        #expect(DeviceReturnExpectation.dfu(of: Self.booted()).locationID == nil)
+    }
+
+    @Test("Through the action: a running Mac's Enter DFU ending in Debug USB without an ECID is orange, never green")
+    func runningMacEnterDFUAction() async throws {
+        let hardware = TrapHardware()
+        let list = List()
+        let log = ActivityLog()
+        let actions = controller(hardware, list, log: log)
+        list.devices = [Self.debugUSB(id: 64, location: Self.macLocation, at: .now.addingTimeInterval(5))]
+        actions.enterDFU(device: Self.running(id: 0x1000_0F01, at: .distantPast))
+        await actions.currentTask?.value
+        await actions.currentWaitTask?.value
+        #expect(actions.returnWaits.last?.state == .notConfirmed(DeviceReturnResult.samePortNote))
+        #expect(log.entries.last?.isWarning == true && log.entries.last?.isFailure == false)
+    }
+
+    @Test("The bar's words: after Enter DFU the device “is in DFU mode” (it wasn't before); after Restart it “is back”")
+    func arrivalWords() {
+        let mac = Self.running(id: 0x51)
+        let dfu = DeviceReturnExpectation.dfu(of: mac)
+        #expect(dfu.arrivedText == "is in DFU mode")
+        #expect(dfu.awaitedText == "to appear in DFU mode")
+        #expect(dfu.missedText == "didn’t appear in DFU mode")
+        #expect(!dfu.notBackMessage.contains("come back"))
+        let restart = DeviceReturnExpectation.restart(of: mac)
+        #expect(restart.arrivedText == "is back")
+        #expect(restart.awaitedText == "to come back")
+        #expect(restart.missedText == "didn’t come back")
+        // A missed reply keeps the Mac's USB location for the orange note.
+        #expect(dfu.afterMissedReply().locationID == Self.macLocation)
+        let recovery = DeviceReturnExpectation.restart(of: Self.knownMacInRecovery(id: 0x52))
+        #expect(recovery.arrivedText.hasPrefix("is back"))
     }
 }

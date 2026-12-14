@@ -72,8 +72,19 @@ final class DeviceActionController {
         func notBackSummary(_ device: String) -> String {
             switch self {
             case .reboot: "Sent Restart to \(device), but it didn’t come back on USB"
-            case .dfu: "Sent Enter DFU to \(device), but it didn’t come back in DFU mode"
+            case .dfu: "Sent Enter DFU to \(device), but it didn’t appear in DFU mode"
             default: summary(device, failed: true)
+            }
+        }
+
+        /// The button's name, e.g. for the spinner's VoiceOver label.
+        var title: String {
+            switch self {
+            case .reboot: "Restart"
+            case .dfu: "Enter DFU"
+            case .enterRecovery: "Enter Recovery"
+            case .bootNormal: "Boot to Normal"
+            case .removeTrust: "Remove Trust"
             }
         }
 
@@ -123,6 +134,8 @@ final class DeviceActionController {
     private(set) var runningAction: Action?
     /// Last human-readable error, shown transiently in the UI.
     private(set) var lastError: String?
+    /// The device `lastError` is about: only its Actions section shows it.
+    private(set) var lastErrorTarget: Target?
     /// The devices the app is waiting for after Restart or Enter DFU, and
     /// how each wait ended until it's dismissed (the bar above the details).
     /// A wait holds nothing up: other actions run meanwhile.
@@ -156,9 +169,9 @@ final class DeviceActionController {
         let simulated: Bool
         var state: State = .waiting
 
-        /// "Waiting up to 30 seconds for iPhone 16 to come back in DFU mode".
+        /// "Waiting up to 30 seconds for iPhone 16 to appear in DFU mode".
         var waitingText: String {
-            "Waiting up to \(expectation.timeoutText) for \(target.name) to come back\(expectation.modeText)"
+            "Waiting up to \(expectation.timeoutText) for \(target.name) \(expectation.awaitedText)"
         }
     }
     /// The device that refused Enter Recovery because it doesn't trust this
@@ -228,21 +241,41 @@ final class DeviceActionController {
     nonisolated static let restoreRunning = "A restore or revive is running. Wait until it finishes, then try again."
     /// The message when a device reported no UDID (sidebar, detail and actions).
     nonisolated static let noUDID = "The device reported no UDID."
+    /// The message when an action is asked for a device that is being restored.
+    nonisolated static let noUSBActions = "Serial Number Reader sends nothing over USB to a device that is being restored."
+    /// The message when another action than Restart or Enter DFU is asked for a running Mac.
+    nonisolated static let runningMacPowerOnly = "A running Mac can only be restarted or put into DFU mode from here."
+
+    /// Why `action` isn't allowed in `mode`, or nil when it is.
+    nonisolated static func modeRefusal(_ action: Action, mode: DeviceMode) -> String? {
+        let power = action == .reboot || action == .dfu
+        if power { return mode.offersPowerActions ? nil : noUSBActions }
+        if mode.offersOtherUSBActions { return nil }
+        return mode == .running ? runningMacPowerOnly : noUSBActions
+    }
 
     /// Where an action for `device` goes: the pretend iPhone while demo mode
     /// is on, the hardware otherwise. Nil, with the reason shown, when the
     /// device doesn't belong there: a real device in demo mode (it isn't
     /// listed, but never reaches the hardware either), or the pretend iPhone
     /// outside demo mode.
-    private func simulator(for device: USBDevice) -> (demo: DemoUSB?, allowed: Bool) {
+    /// An action the device's mode doesn't offer is refused too, before
+    /// anything else (decided by Jordy, 2026-12-14): a restoring device gets
+    /// none, a running Mac only Restart and Enter DFU. The buttons and the
+    /// Device menu already leave them out.
+    private func simulator(for device: USBDevice, _ action: Action) -> (demo: DemoUSB?, allowed: Bool) {
+        if let refusal = Self.modeRefusal(action, mode: device.mode) {
+            fail(refusal, for: Target(device))
+            return (nil, false)
+        }
         let isPretend = PretendIPhone.isPretend(device)
         if let demo, demo.isOn {
             if isPretend { return (demo, true) }
-            lastError = PretendIPhone.realDeviceRefusal
+            fail(PretendIPhone.realDeviceRefusal, for: Target(device))
             return (nil, false)
         }
         if isPretend {
-            lastError = PretendIPhone.refusal
+            fail(PretendIPhone.refusal, for: Target(device))
             return (nil, false)
         }
         return (nil, true)
@@ -251,11 +284,9 @@ final class DeviceActionController {
     // MARK: - Actions
 
     /// Force-restarts the connected device via USB-PD (admin prompt), on its
-    /// own USB-C port; waits for it to come back (not for a Mac: a Mac that
-    /// starts up doesn't appear on USB).
+    /// own USB-C port; waits for it to come back (a Mac in Running mode).
     func restart(device: USBDevice) {
-        let expectation = device.modelInfo?.isMac == true ? nil : DeviceReturnExpectation.restart(of: device)
-        sendVDM(.reboot, "reboot", to: device, expecting: expectation) { await $0.restart() }
+        sendVDM(.reboot, "reboot", to: device, expecting: .restart(of: device)) { await $0.restart() }
     }
 
     /// Reboots the connected device into DFU mode via USB-PD (admin prompt),
@@ -276,14 +307,14 @@ final class DeviceActionController {
     private func sendVDM(_ action: Action, _ command: String, to device: USBDevice,
                          expecting expectation: DeviceReturnExpectation?,
                          demoWork: @escaping @MainActor (DemoUSB) async -> Outcome) {
-        let route = simulator(for: device)
+        let route = simulator(for: device, action)
         guard route.allowed else { return }
         if let demo = route.demo {
             return simulate(action, for: Target(device), expecting: expectation) { await demoWork(demo) }
         }
         // The same check as the dimmed buttons, once more before the password is asked.
         if case .failure(let refusal) = hardware.usbCPort(forEntryID: device.id) {
-            lastError = refusal.message
+            fail(refusal.message, for: Target(device))
             return
         }
         let hardware = hardware
@@ -296,11 +327,16 @@ final class DeviceActionController {
     /// Asks a booted device to reboot into Recovery mode via lockdownd —
     /// unpaired where allowed, otherwise over the Mac's trusted connection.
     func enterRecovery(device: USBDevice) {
-        guard let udid = device.udid else {
-            lastError = Self.noUDID
+        // Before the identifier checks below, so the mode's reason is shown.
+        if let refusal = Self.modeRefusal(.enterRecovery, mode: device.mode) {
+            fail(refusal, for: Target(device))
             return
         }
-        let route = simulator(for: device)
+        guard let udid = device.udid else {
+            fail(Self.noUDID, for: Target(device))
+            return
+        }
+        let route = simulator(for: device, .enterRecovery)
         guard route.allowed else { return }
         if let demo = route.demo { return simulate(.enterRecovery, for: Target(device)) { await demo.enterRecovery() } }
         let deviceID = device.id
@@ -317,7 +353,7 @@ final class DeviceActionController {
 
     /// Boots a Recovery-mode device back to normal (auto-boot true + reboot).
     func bootToNormal(device: USBDevice) {
-        let route = simulator(for: device)
+        let route = simulator(for: device, .bootNormal)
         guard route.allowed else { return }
         if let demo = route.demo { return simulate(.bootNormal, for: Target(device)) { await demo.bootToNormal() } }
         let entryID = device.id
@@ -333,11 +369,16 @@ final class DeviceActionController {
     /// Removes the pairing between this Mac and a booted device, on both
     /// sides, through Apple Configurator. `onSuccess` runs on the main actor.
     func removeTrust(device: USBDevice, onSuccess: @escaping @MainActor () -> Void) {
-        guard let ecid = device.configuratorECID else {
-            lastError = "This device’s ECID is unknown, so its trust can’t be removed here."
+        // Before the identifier checks below, so the mode's reason is shown.
+        if let refusal = Self.modeRefusal(.removeTrust, mode: device.mode) {
+            fail(refusal, for: Target(device))
             return
         }
-        let route = simulator(for: device)
+        guard let ecid = device.configuratorECID else {
+            fail("This device’s ECID is unknown, so its trust can’t be removed here.", for: Target(device))
+            return
+        }
+        let route = simulator(for: device, .removeTrust)
         guard route.allowed else { return }
         if let demo = route.demo {
             return simulate(.removeTrust, for: Target(device), onSuccess: onSuccess) { await demo.removeTrust() }
@@ -383,11 +424,12 @@ final class DeviceActionController {
                          work: @escaping @MainActor () async -> Outcome) -> Task<Void, Never>? {
         guard runningAction == nil else { return nil }
         if restore?.isRunning == true {
-            lastError = Self.restoreRunning
+            fail(Self.restoreRunning, for: target)
             return nil
         }
         runningAction = action
         lastError = nil
+        lastErrorTarget = nil
         trustRequiredDeviceID = nil
         // A new action on a device replaces its earlier result in the bar.
         removeWaits { $0.state != .waiting && $0.target.isSameDevice(as: target) }
@@ -419,15 +461,18 @@ final class DeviceActionController {
             case .done:
                 record(action, target, failed: false, note: note(nil, simulated), simulated: simulated, duration: duration)
                 onSuccess?()
+                // Nothing else on screen says it went out.
+                VoiceOver.announce(action.summary(target.name, failed: false))
             case .failed(let message):
                 // The message can hold a UDID or the device's reply: private.
                 logger.error("\(String(describing: action), privacy: .public) failed: \(message, privacy: .private)")
                 record(action, target, failed: true, note: note(message, simulated), simulated: simulated, duration: duration)
-                lastError = message
+                fail(message, for: target)
             case .trustRequired(let deviceID):
                 record(action, target, failed: true, note: note("The device doesn’t trust this Mac.", simulated),
                        simulated: simulated, duration: duration)
                 trustRequiredDeviceID = deviceID
+                VoiceOver.announce(Self.trustRequiredText, important: true)
             case .cancelled, .replyMissed:
                 break
             }
@@ -436,6 +481,16 @@ final class DeviceActionController {
         currentTask = task
         return task
     }
+
+    /// Shows `message` under `target`'s actions, and says it to VoiceOver.
+    private func fail(_ message: String, for target: Target) {
+        lastError = message
+        lastErrorTarget = target
+        VoiceOver.announce(message, important: true)
+    }
+
+    /// The first line of the detail view's trust guidance.
+    nonisolated static let trustRequiredText = "On iOS 27 and later, Enter Recovery only works from a Mac this device trusts."
 
     /// The last green result's closing, so tests can wait for it.
     @ObservationIgnored private(set) var closingTask: Task<Void, Never>?
@@ -572,15 +627,20 @@ final class DeviceActionController {
             return .failure(refusal)
         }
         // Only the forms the root side accepts; nothing else reaches the shell.
-        guard PrivilegedVDM.parse(arguments) != nil else { return .failure("Unknown arguments.") }
+        guard let parsed = PrivilegedVDM.parse(arguments) else { return .failure("Unknown arguments.") }
         guard let executablePath = Bundle.main.executablePath else { return .failure(unverifiedApp) }
         if let refusal = signatureRefusal(executable: executablePath, bundle: Bundle.main.bundleURL) {
             return .failure(refusal)
         }
         // Quote for the embedded shell command inside the AppleScript string.
         let shellCommand = ([executablePath] + arguments).map(shellQuoted).joined(separator: " ")
+        // Without a prompt the system asks on behalf of "osascript" and says
+        // nothing about why. A constant sentence: nothing from outside goes in.
+        let prompt = parsed.action == "dfu"
+            ? "Serial Number Reader needs an administrator password to put the selected device into DFU mode over its USB-C port."
+            : "Serial Number Reader needs an administrator password to restart the selected device over its USB-C port."
         let appleScriptSource = """
-        do shell script "\(escapedForAppleScript(shellCommand))" with administrator privileges
+        do shell script "\(escapedForAppleScript(shellCommand))" with prompt "\(prompt)" with administrator privileges
         """
         do {
             let result = try ProcessOutput.run(URL(fileURLWithPath: "/usr/bin/osascript"), ["-e", appleScriptSource])

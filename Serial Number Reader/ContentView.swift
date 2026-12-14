@@ -9,10 +9,22 @@ struct ContentView: View {
     let restore: RestoreController
 
     @Environment(UpdateChecker.self) private var updates
+    /// Edit › Undo puts removed rows back.
+    @Environment(\.undoManager) private var undoManager
     @State private var selectedDeviceID: USBDevice.ID?
 
     private var selectedDevice: USBDevice? {
         monitor.devices.first { $0.id == selectedDeviceID }
+    }
+
+    /// The selected device's Jamf lookup, for its announcement.
+    private struct SelectedLookup: Equatable {
+        let deviceID: USBDevice.ID
+        let state: JamfLookupState
+    }
+
+    private var selectedLookup: SelectedLookup? {
+        selectedDevice.map { SelectedLookup(deviceID: $0.id, state: jamf.state(for: $0)) }
     }
 
     var body: some View {
@@ -35,7 +47,7 @@ struct ContentView: View {
                                   partOfJob: restore.jobKind(involving: device))
                             .contextMenu {
                                 Button("Remove from List", role: .destructive) {
-                                    monitor.removeFromList(device.id)
+                                    monitor.removeFromList(device.id, undoManager: undoManager)
                                 }
                                 .disabled(device.isConnected)
                             }
@@ -43,7 +55,7 @@ struct ContentView: View {
                     // The Delete key (and Edit › Delete) removes a disconnected device.
                     .onDeleteCommand {
                         if let device = selectedDevice, !device.isConnected {
-                            monitor.removeFromList(device.id)
+                            monitor.removeFromList(device.id, undoManager: undoManager)
                         }
                     }
                 }
@@ -56,7 +68,7 @@ struct ContentView: View {
             }
             .toolbar {
                 Button {
-                    monitor.clearDisconnected()
+                    monitor.clearDisconnected(undoManager: undoManager)
                 } label: {
                     Label("Clear Disconnected", systemImage: "rectangle.stack.badge.minus")
                 }
@@ -108,7 +120,38 @@ struct ContentView: View {
             }
         }
         .onChange(of: monitor.devices.map(\.id), initial: true) { old, new in
-            selectedDeviceID = DeviceSelection.next(selected: selectedDeviceID, old: old, new: new)
+            selectedDeviceID = DeviceSelection.next(selected: selectedDeviceID, old: old, new: new,
+                                                    replacements: monitor.replacements)
+        }
+        // VoiceOver hears a device arrive or leave: the list changes without focus moving.
+        .onChange(of: monitor.devices) { old, new in
+            for device in new where device.isConnected && !old.contains(where: { $0.id == device.id }) {
+                VoiceOver.announce("\(device.modelDisplayName) connected, \(device.mode.rawValue) mode")
+            }
+            for device in new where !device.isConnected
+                && old.first(where: { $0.id == device.id })?.isConnected == true {
+                VoiceOver.announce("\(device.modelDisplayName) disconnected")
+            }
+        }
+        // And when the selected device's lookup has its answer (a booted
+        // device's serial number comes from it).
+        .onChange(of: selectedLookup) { old, new in
+            guard let old, let new, old.deviceID == new.deviceID, old.state == .loading,
+                  let device = selectedDevice else { return }
+            switch new.state {
+            case .found(let record):
+                VoiceOver.announce(device.serialNumber == nil && record.serialNumber != nil
+                                   ? "Serial number found in \(jamf.productName)"
+                                   : "Found in \(jamf.productName)")
+            case .noMatch:
+                VoiceOver.announce("No matching device in \(jamf.productName).")
+            case .multipleMatches(let count):
+                VoiceOver.announce("\(count) devices match in \(jamf.productName) — the record is ambiguous.")
+            case .failed(let message):
+                VoiceOver.announce(message, important: true)
+            case .notConfigured, .unavailable, .loading:
+                break
+            }
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -153,12 +196,16 @@ nonisolated enum DeviceSelection {
     ///   at the same time (a reboot replaces its own old row), that row.
     /// - With nothing selected, a device that just connected is selected;
     ///   at launch, the newest one.
-    static func next(selected: USBDevice.ID?, old: [USBDevice.ID], new: [USBDevice.ID]) -> USBDevice.ID? {
+    /// - A selected row merged into the same device's row in another mode
+    ///   (`USBDeviceMonitor.mergeModeChange`): that row.
+    static func next(selected: USBDevice.ID?, old: [USBDevice.ID], new: [USBDevice.ID],
+                     replacements: [USBDevice.ID: USBDevice.ID] = [:]) -> USBDevice.ID? {
         let added = new.filter { !old.contains($0) }
         guard let selected else {
             return old == new ? new.first : added.first
         }
         if new.contains(selected) { return selected }
+        if let merged = replacements[selected], new.contains(merged) { return merged }
         guard let index = old.firstIndex(of: selected) else { return added.first }
         if let replacement = added.first { return replacement }
         if let older = old[(index + 1)...].first(where: new.contains) { return older }
@@ -326,18 +373,28 @@ struct DeviceRow: View {
         case "iPhone", "iPod": return "iphone"
         default: break
         }
-        if device.modelInfo?.isMac == true { return "laptopcomputer" }
+        // A running or restoring Mac named itself "Mac" on USB.
+        if device.modelInfo?.isMac == true || device.mode == .running || device.isMacByUSBName {
+            return "laptopcomputer"
+        }
         if device.modelDisplayName.localizedCaseInsensitiveContains("ipad") { return "ipad" }
         // Opaque DFU devices expose no identifiers — don't imply a device type.
         if device.isOpaqueDFU { return "apple.logo" }
         return "iphone"
     }
 
-    private var modeColor: Color {
-        switch device.mode {
-        case .normal: .green
+    private var modeColor: Color { device.mode.color }
+}
+
+extension DeviceMode {
+    /// The sidebar icon's and the badge's color. Running has Normal's green
+    /// (started up); Restoring is blue (work in progress, not a problem).
+    var color: Color {
+        switch self {
+        case .normal, .running: .green
         case .recovery: .orange
         case .dfu: .red
+        case .restoring: .blue
         }
     }
 }
@@ -348,15 +405,7 @@ struct ModeBadge: View {
     var body: some View {
         // JTKit's badge: primary text on a wash of the mode's color, readable
         // at caption size in light and dark, stronger with Increase Contrast.
-        StatusBadge(mode.rawValue, style: .colored(color))
-    }
-
-    private var color: Color {
-        switch mode {
-        case .normal: .green
-        case .recovery: .orange
-        case .dfu: .red
-        }
+        StatusBadge(mode.rawValue, style: .colored(mode.color))
     }
 }
 

@@ -97,7 +97,8 @@ struct USBCPortTests {
         #expect(locate(.mac(devicePort: 1)) == .success(.init(controllerID: 101, rid: 0, portNumber: 1)))
     }
 
-    @Test("Booted, Recovery, classic DFU and Debug USB product IDs are accepted", arguments: [0x1290, 0x12A8, 0x12AF, 0x1281, 0x1227, 0x1881])
+    @Test("Booted, Recovery, classic DFU, Debug USB and running-Mac product IDs are accepted",
+          arguments: [0x1290, 0x12A8, 0x12AF, 0x1281, 0x1227, 0x1881, 0x1901, 0x1905])
     func everyMode(productID: Int) {
         #expect(locate(.mac(productID: productID)) == .success(.init(controllerID: 201, rid: 1, portNumber: 2)))
     }
@@ -128,6 +129,11 @@ struct USBCPortTests {
 
         let keyboard = FakePortRegistry.mac(productID: 0x0250)
         #expect(locate(keyboard) == .failure(.notAppleDevice))
+        // Just outside the running-Mac range.
+        #expect(locate(FakePortRegistry.mac(productID: 0x1900)) == .failure(.notAppleDevice))
+        #expect(locate(FakePortRegistry.mac(productID: 0x1906)) == .failure(.notAppleDevice))
+        // The restore OS, inside the booted range: a device being restored gets nothing, the root side included.
+        #expect(locate(FakePortRegistry.mac(productID: 0x12AC)) == .failure(.notAppleDevice))
 
         let otherVendor = FakePortRegistry.mac()
         otherVendor.set(FakePortRegistry.deviceID, "idVendor", .number(0x1234))
