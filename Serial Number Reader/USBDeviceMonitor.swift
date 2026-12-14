@@ -37,17 +37,24 @@ final class USBDeviceMonitor {
     let demo: DemoUSB?
     @ObservationIgnored private var isStarted = false
 
-    static let appleVendorID = 0x05AC
-    static let dfuProductID = 0x1227
+    nonisolated static let appleVendorID = 0x05AC
+    nonisolated static let dfuProductID = 0x1227
     /// Newer devices (observed: iPhone 17e / USB-C era on macOS 26) enumerate
     /// in DFU mode as a vendor-specific "Debug USB" function instead of the
     /// classic DFU device. It carries no serial-number descriptor at all —
     /// no CPID/BDID/ECID — and user-client access requires a private Apple
     /// entitlement, so only its presence can be detected.
-    static let debugUSBProductID = 0x1881
-    static let recoveryProductID = 0x1281
+    nonisolated static let debugUSBProductID = 0x1881
+    nonisolated static let recoveryProductID = 0x1281
     /// Product-ID range used by normally booted iPhones/iPads/iPods.
-    static let normalModeProductIDs = 0x1290...0x12AF
+    nonisolated static let normalModeProductIDs = 0x1290...0x12AF
+    /// A running Apple silicon Mac on a USB-C cable to this Mac (macOS, the
+    /// login window, Setup Assistant, macOS Recovery: all the same). 0x1905
+    /// verified on hardware 2026-12-14; 0x1903 reported publicly for an M1
+    /// MacBook Air. Only together with the USB name `macProductName`.
+    nonisolated static let runningMacProductIDs = 0x1901...0x1905
+    /// The USB product name of a running or restoring Mac.
+    nonisolated static let macProductName = "Mac"
 
     @ObservationIgnored private var notifyPort: IONotificationPortRef?
     @ObservationIgnored private var addedIterator: io_iterator_t = 0
@@ -380,6 +387,48 @@ final class USBDeviceMonitor {
             serialDescriptor=\(serialString ?? "nil", privacy: .private)
             """)
         let location = (property("locationID", of: service) as NSNumber?).map { UInt32(truncatingIfNeeded: $0.int64Value) }
+        let device = Self.device(
+            entryID: entryID, productID: productID, productName: productName, serialString: serialString,
+            registryECID: (property("UsbAppleDeviceECID", of: service) as NSNumber?)?.uint64Value,
+            deviceVersion: property("bcdDevice", of: service), locationID: location)
+        if device == nil {
+            logger.debug("Ignoring non-device Apple accessory pid=0x\(String(productID, radix: 16), privacy: .public)")
+        }
+        return device
+    }
+
+    /// What an Apple USB device is, from what the IORegistry lists for it
+    /// (made-up values in tests); nil for an accessory (keyboard, hub, …).
+    nonisolated static func device(entryID: UInt64, productID: Int, productName: String?, serialString: String?,
+                                   registryECID: UInt64?, deviceVersion: Int?, locationID location: UInt32?) -> USBDevice? {
+        let isMacName = productName?.trimmingCharacters(in: .whitespaces) == macProductName
+        let ecid = registryECID.map { String(format: "%016llX", $0) }
+        // Only for a device named "Mac": another device's version isn't a Mac model.
+        let macModel = isMacName ? deviceVersion.flatMap { ModelDatabase.shared.mac(usbDeviceVersion: $0) } : nil
+
+        if isMacName, runningMacProductIDs.contains(productID) {
+            // A running Mac: its serial number is the USB serial string.
+            let serial = serialString?.trimmingCharacters(in: .whitespacesAndNewlines)
+            var device = USBDevice(
+                id: entryID, mode: .running, productID: productID, usbProductName: productName,
+                descriptor: nil, udid: nil, modelInfo: macModel,
+                locationID: location, connectedAt: .now)
+            device.usbSerialNumber = serial?.isEmpty == false ? serial : nil
+            device.registryECID = ecid
+            return device
+        }
+        if productID == DeviceReturnWatch.restoreOSProductID {
+            // Any device in the restore OS (a Mac, iPhone or iPad), whoever
+            // runs the restore: no actions, no lockdown read (decided by
+            // Jordy, 2026-12-14). The serial string holds its chip ID and
+            // ECID (a UDID), which links it to the restore this app runs.
+            var device = USBDevice(
+                id: entryID, mode: .restoring, productID: productID, usbProductName: productName,
+                descriptor: nil, udid: serialString.flatMap(DescriptorParser.normalizedUDID), modelInfo: macModel,
+                locationID: location, connectedAt: .now)
+            device.registryECID = ecid
+            return device
+        }
 
         switch productID {
         case Self.dfuProductID, Self.recoveryProductID, Self.debugUSBProductID:
@@ -398,10 +447,7 @@ final class USBDeviceMonitor {
             // (keyboards, hubs, trackpads, …) is ignored.
             let lowercasedName = productName?.lowercased() ?? ""
             let looksLikeDevice = lowercasedName.contains("iphone") || lowercasedName.contains("ipad")
-            guard Self.normalModeProductIDs.contains(productID) || looksLikeDevice else {
-                logger.debug("Ignoring non-device Apple accessory pid=0x\(String(productID, radix: 16), privacy: .public)")
-                return nil
-            }
+            guard Self.normalModeProductIDs.contains(productID) || looksLikeDevice else { return nil }
             let udid = serialString.flatMap(DescriptorParser.normalizedUDID)
             return USBDevice(
                 id: entryID, mode: .normal, productID: productID,

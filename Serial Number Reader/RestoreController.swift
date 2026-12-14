@@ -79,9 +79,6 @@ final class RestoreController {
     /// again; nil doesn't wait (previews and most tests). Set by the app.
     @ObservationIgnored var returnWatch: DeviceReturnWatch?
 
-    /// Said after a Mac's restore: a Mac that starts up doesn't appear on USB.
-    nonisolated static let macNotFollowed =
-        "A Mac that starts up doesn’t appear on USB, so the app can’t confirm it came back. Check the Mac itself."
     /// After a Restore that cfgutil reported as done, the device is still in Recovery or DFU mode.
     nonisolated static func stillInDeviceMode(_ mode: DeviceMode) -> String {
         "Apple Configurator finished, but the device is still in \(mode == .dfu ? "DFU" : "Recovery") mode. Check the device and try again."
@@ -108,7 +105,8 @@ final class RestoreController {
     ///
     /// - Parameters:
     ///   - serialNumber: named in the activity log, when known.
-    ///   - isMac: a Mac, whose return after a Restore can't be seen on USB.
+    ///   - isMac: a Mac: back once it appears in Running mode; it may stay
+    ///     out of sight, so not seeing it isn't a failure.
     ///   - mayBeMac: a device whose model isn't known, in Recovery or DFU: it
     ///     may be a Mac, so not seeing it after a Restore isn't a failure
     ///     (unless it's still on USB in Recovery or DFU mode).
@@ -164,7 +162,8 @@ final class RestoreController {
         let startDate = Date.now
         // After a Restore, success only once the same device has started up
         // (not after a Revive: a device with a passcode stays off USB until unlocked).
-        let expectation: DeviceReturnExpectation? = kind == .restore && !isMac ? .restore(ecid: ecid, mayBeMac: mayBeMac) : nil
+        let expectation: DeviceReturnExpectation? = kind == .restore
+            ? .restore(ecid: ecid, isMac: isMac, mayBeMac: mayBeMac) : nil
         func elapsed() -> TimeInterval {
             let duration = started.duration(to: .now)
             return Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
@@ -182,9 +181,7 @@ final class RestoreController {
                     handle(event)
                 }
                 var confirmation: String?
-                if kind == .restore, isMac {
-                    confirmation = Self.macNotFollowed
-                } else if let expectation, let returnWatch {
+                if let expectation, let returnWatch {
                     handle(.step(Self.waitingStep))
                     switch await returnWatch.wait(for: expectation, since: startDate) {
                     case .back: break

@@ -4,7 +4,25 @@ import Foundation
 nonisolated enum DeviceMode: String, Sendable {
     case recovery = "Recovery"
     case dfu = "DFU"
+    /// A booted iPhone or iPad.
     case normal = "Normal"
+    /// A running Apple silicon Mac on a USB-C cable: macOS (desktop, login
+    /// window, locked, lid closed), Setup Assistant or macOS Recovery, which
+    /// look the same over USB. Identified only (decided by Jordy, 2026-12-14).
+    case running = "Running"
+    /// A device in the restore OS (0x12AC), mid-restore: a Mac, iPhone or
+    /// iPad, whoever runs the restore.
+    case restoring = "Restoring"
+
+    /// Whether the app offers USB actions (Restart, Enter DFU, Enter
+    /// Recovery, Boot to Normal, Restore, Revive, Remove Trust) in this mode.
+    /// A running Mac and a restoring device get none.
+    var offersUSBActions: Bool {
+        switch self {
+        case .recovery, .dfu, .normal: true
+        case .running, .restoring: false
+        }
+    }
 }
 
 /// What to look up in Jamf Pro or Jamf School for a given device.
@@ -52,12 +70,17 @@ nonisolated struct USBDevice: Identifiable, Equatable, Sendable {
     /// (cached) until the user removes it.
     var isConnected: Bool = true
     var disconnectedAt: Date? = nil
+    /// The serial number in the USB serial string (a running Mac only).
+    var usbSerialNumber: String? = nil
+    /// The ECID the IORegistry lists for the device (a running or restoring
+    /// Mac), 16 hex digits.
+    var registryECID: String? = nil
 
-    var serialNumber: String? { descriptor?.serialNumber }
+    var serialNumber: String? { descriptor?.serialNumber ?? usbSerialNumber }
 
-    /// 16 hex digits, from the USB descriptor or from Configurator.
+    /// 16 hex digits, from the USB descriptor, the IORegistry or Configurator.
     var ecid: String? {
-        descriptor?.ecid ?? configurator.flatMap { Configurator.normalizedECID($0.ecid) }
+        descriptor?.ecid ?? registryECID ?? configurator.flatMap { Configurator.normalizedECID($0.ecid) }
     }
 
     /// UDID for display and Jamf lookups: from a booted device's USB
@@ -132,19 +155,43 @@ nonisolated struct USBDevice: Identifiable, Equatable, Sendable {
             return "Not readable in DFU mode"
         case .normal:
             return "Waiting for the Jamf lookup"
+        case .running:
+            return serialNumber ?? "Not reported over USB"
+        case .restoring:
+            return Self.notReadableWhileRestoring
         }
     }
 
+    /// A device in the restore OS reports its chip ID and ECID, not its serial.
+    static let notReadableWhileRestoring = "Not readable during the restore"
+
+    /// Named "Mac" on USB: a running Mac, or a Mac in the restore OS.
+    var isMacByUSBName: Bool {
+        usbProductName?.trimmingCharacters(in: .whitespaces) == USBDeviceMonitor.macProductName
+    }
+
+    /// What it is, in words: "Mac", "iPad", "iPhone" or "device".
+    var kindName: String {
+        if modelInfo?.isMac == true || isMacByUSBName { return "Mac" }
+        let name = modelInfo?.identifier ?? usbProductName ?? ""
+        if name.localizedCaseInsensitiveContains("ipad") { return "iPad" }
+        if name.localizedCaseInsensitiveContains("iphone") { return "iPhone" }
+        return "device"
+    }
+
     /// Whether its Jamf Pro lookup also looks for a computer: whenever it
-    /// could be a Mac. A known model decides (a Mac: yes; an iPhone or iPad:
-    /// no). Without one, a device in Recovery or DFU may be a Mac newer than
-    /// the model list, so it is looked for; a booted device is never a Mac (a
-    /// booted Mac doesn't appear on USB).
+    /// could be a Mac. A running Mac always is (a restoring device isn't
+    /// looked up). Otherwise a known
+    /// model decides (a Mac: yes; an iPhone or iPad: no). Without one, a
+    /// device in Recovery or DFU may be a Mac newer than the model list, so it
+    /// is looked for; a device in Normal mode is a booted iPhone or iPad (a
+    /// running Mac is in Running mode).
     var computerLookup: ComputerLookup {
-        if let modelInfo { return modelInfo.isMac ? .always : .skip }
         switch mode {
-        case .recovery, .dfu: return .always
-        case .normal: return .skip
+        case .running: .always
+        case .restoring: isMacByUSBName ? .always : .skip
+        case .recovery, .dfu: modelInfo.map { $0.isMac ? .always : .skip } ?? .always
+        case .normal: modelInfo?.isMac == true ? .always : .skip
         }
     }
 
@@ -162,6 +209,13 @@ nonisolated struct USBDevice: Identifiable, Equatable, Sendable {
         case .normal:
             if let udid { return .udid(udid) }
             return nil
+        case .running:
+            // The serial from the USB serial string, looked up as a computer.
+            if let serialNumber { return .serialNumber(serialNumber) }
+            return nil
+        case .restoring:
+            // Its chip-ID-and-ECID UDID isn't the one Jamf keeps for a Mac.
+            return nil
         }
     }
 }
@@ -172,7 +226,9 @@ nonisolated struct USBDevice: Identifiable, Equatable, Sendable {
 /// page supports): "If you can't update or restore your iPhone or iPod touch"
 /// (support.apple.com/118106) and "If you can't update or restore your iPad"
 /// (support.apple.com/108925). A Mac gets none: its Recovery steps lead to
-/// macOS Recovery, where it doesn't appear on USB; only the Mac DFU tips stay.
+/// macOS Recovery, which over USB looks the same as a running Mac (Running
+/// mode), not this app's Recovery mode (0x1281, the low-level stage seen
+/// during a restore); only the Mac DFU tips stay.
 nonisolated enum RecoveryModeInstructions {
 
     /// One set of steps and the Apple page it follows.

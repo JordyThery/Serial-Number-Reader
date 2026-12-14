@@ -267,6 +267,10 @@ final class JamfStore {
                 return .unavailable("No serial number to look up")
             case .normal:
                 return .unavailable("The device reported no UDID")
+            case .running:
+                return .unavailable("The Mac reported no serial number over USB")
+            case .restoring:
+                return .unavailable("No lookup during the restore")
             }
         }
         if demoConnection == nil, let connectionProblem { return .failed(connectionProblem) }

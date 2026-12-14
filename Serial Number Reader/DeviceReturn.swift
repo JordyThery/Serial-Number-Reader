@@ -116,25 +116,39 @@ extension USBDevice {
 extension DeviceReturnExpectation {
     /// What a Restart that may have worked without the device showing up says.
     nonisolated static let unlockToSee = "Sent; unlock the device to see it again."
-    nonisolated static let macMayBeHidden = " A Mac that starts up doesn’t appear on USB."
+    /// A started-up Mac appears in Running mode only when it ends up as the
+    /// USB device on the cable; when this Mac does, it isn't seen (checked by
+    /// Jordy, 2026-12-14: whichever Mac is the USB device appears).
+    nonisolated static let macMayBeHidden =
+        " A Mac that has started up appears here in Running mode only when it ends up as the USB device on the cable."
 
     /// After Restart: Recovery stays in Recovery, DFU starts up (or lands in
-    /// Recovery without an OS), a booted device starts up again. A device
-    /// that may start up into normal mode can stay hidden (locked, or a Mac
-    /// whose model isn't known): not coming back is then not a failure.
+    /// Recovery without an OS), a booted device starts up again, and a Mac
+    /// (known, or possibly one) may start up into Running mode. A device that
+    /// may start up can stay hidden (locked, or a Mac that is the USB host):
+    /// not coming back is then not a failure.
     nonisolated static func restart(of device: USBDevice, timeout: Duration = .seconds(120)) -> Self {
-        // In Recovery or DFU without a known model it may be a Mac, which starts up out of sight.
+        // In Recovery or DFU without a known model it may be a Mac.
         let mayBeMac = mayBeMac(device)
+        let isMac = device.modelInfo?.isMac == true
         var modes: Set<DeviceMode> = switch device.mode {
         case .recovery: [.recovery]
         case .dfu: [.normal, .recovery]
         case .normal: [.normal]
+        // Never restarted by the app (no USB actions); for completeness.
+        case .running, .restoring: [.running]
         }
         if mayBeMac { modes.insert(.normal) }
-        let mayStayHidden = modes.contains(.normal)
-        let message = mayStayHidden
-            ? unlockToSee + (mayBeMac ? macMayBeHidden : "")
-            : "The device hasn’t come back in Recovery mode within \(Self.words(timeout)). Check the device itself."
+        // A Mac that started up: Running with the same ECID counts as back.
+        if isMac || mayBeMac { modes.insert(.running) }
+        let mayStayHidden = modes.contains(.normal) || modes.contains(.running)
+        let message = if isMac {
+            "Sent; the Mac hasn’t appeared on USB within \(Self.words(timeout))." + macMayBeHidden
+        } else if mayStayHidden {
+            unlockToSee + (mayBeMac ? macMayBeHidden : "")
+        } else {
+            "The device hasn’t come back in Recovery mode within \(Self.words(timeout)). Check the device itself."
+        }
         return Self(ecid: device.normalizedECID, previousID: device.id, modes: modes, timeout: timeout,
                     notBackMessage: message, mayStayHidden: mayStayHidden)
     }
@@ -145,21 +159,29 @@ extension DeviceReturnExpectation {
              notBackMessage: "The device didn’t come back in DFU mode within \(words(timeout)). Check the device; it may have restarted instead.")
     }
 
-    /// After a Restore: the device started up (not the restore OS on its way).
-    /// `mayBeMac`: a device in Recovery or DFU whose model isn't known, which
-    /// may be a Mac that starts up out of sight; not coming back is then
-    /// "not confirmed", never a failure.
-    nonisolated static func restore(ecid: String, mayBeMac: Bool = false, timeout: Duration = .seconds(120)) -> Self {
-        Self(ecid: Configurator.normalizedECID(ecid), previousID: nil, modes: [.normal], timeout: timeout,
-             notBackMessage: mayBeMac
-                ? "Apple Configurator finished, but the device hasn’t appeared on USB in normal mode. A Mac that starts up doesn’t appear on USB, so the app can’t confirm it came back. Check the device itself."
-                : "Apple Configurator finished, but the device hasn’t appeared on USB in normal mode within \(words(timeout)). Check the device: it may still be starting up, or be stuck in Recovery mode.",
-             mayStayHidden: mayBeMac)
+    /// After a Restore: the device started up (never the restore OS on its
+    /// way, 0x12AC, in Restoring mode). A Mac (`isMac`) counts as back in
+    /// Running mode with the same ECID; `mayBeMac`, a device in Recovery or
+    /// DFU whose model isn't known, in Normal or Running mode. A Mac may stay
+    /// out of sight (it may be the USB host): not coming back is then "not
+    /// confirmed", never a failure.
+    nonisolated static func restore(ecid: String, isMac: Bool = false, mayBeMac: Bool = false,
+                                    timeout: Duration = .seconds(120)) -> Self {
+        let modes: Set<DeviceMode> = isMac ? [.running] : mayBeMac ? [.normal, .running] : [.normal]
+        let message = if isMac {
+            "Apple Configurator finished, but the Mac hasn’t appeared on USB within \(words(timeout)).\(macMayBeHidden) The app can’t confirm it came back. Check the Mac itself."
+        } else if mayBeMac {
+            "Apple Configurator finished, but the device hasn’t appeared on USB within \(words(timeout)).\(macMayBeHidden) The app can’t confirm it came back. Check the device itself."
+        } else {
+            "Apple Configurator finished, but the device hasn’t appeared on USB in normal mode within \(words(timeout)). Check the device: it may still be starting up, or be stuck in Recovery mode."
+        }
+        return Self(ecid: Configurator.normalizedECID(ecid), previousID: nil, modes: modes, timeout: timeout,
+                    notBackMessage: message, mayStayHidden: isMac || mayBeMac)
     }
 
     /// In Recovery or DFU without a known model: it may be a Mac.
     nonisolated static func mayBeMac(_ device: USBDevice) -> Bool {
-        device.modelInfo == nil && device.mode != .normal
+        device.modelInfo == nil && (device.mode == .recovery || device.mode == .dfu)
     }
 
     /// The same expectation for the short watch after a missed reply.

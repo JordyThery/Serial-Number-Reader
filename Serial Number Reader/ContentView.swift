@@ -326,18 +326,28 @@ struct DeviceRow: View {
         case "iPhone", "iPod": return "iphone"
         default: break
         }
-        if device.modelInfo?.isMac == true { return "laptopcomputer" }
+        // A running or restoring Mac named itself "Mac" on USB.
+        if device.modelInfo?.isMac == true || device.mode == .running || device.isMacByUSBName {
+            return "laptopcomputer"
+        }
         if device.modelDisplayName.localizedCaseInsensitiveContains("ipad") { return "ipad" }
         // Opaque DFU devices expose no identifiers — don't imply a device type.
         if device.isOpaqueDFU { return "apple.logo" }
         return "iphone"
     }
 
-    private var modeColor: Color {
-        switch device.mode {
-        case .normal: .green
+    private var modeColor: Color { device.mode.color }
+}
+
+extension DeviceMode {
+    /// The sidebar icon's and the badge's color. Running has Normal's green
+    /// (started up); Restoring is blue (work in progress, not a problem).
+    var color: Color {
+        switch self {
+        case .normal, .running: .green
         case .recovery: .orange
         case .dfu: .red
+        case .restoring: .blue
         }
     }
 }
@@ -348,15 +358,7 @@ struct ModeBadge: View {
     var body: some View {
         // JTKit's badge: primary text on a wash of the mode's color, readable
         // at caption size in light and dark, stronger with Increase Contrast.
-        StatusBadge(mode.rawValue, style: .colored(color))
-    }
-
-    private var color: Color {
-        switch mode {
-        case .normal: .green
-        case .recovery: .orange
-        case .dfu: .red
-        }
+        StatusBadge(mode.rawValue, style: .colored(mode.color))
     }
 }
 

@@ -44,7 +44,11 @@ struct DeviceDetailView: View {
             deviceSection
 
             if device.isConnected {
-                actionsSection
+                if device.mode.offersUSBActions {
+                    actionsSection
+                } else {
+                    noActionsSection
+                }
             }
 
             identifierSection
@@ -85,8 +89,10 @@ struct DeviceDetailView: View {
         // Restarted when the row is marked disconnected, so a gone device isn't asked.
         .task(id: PortCheckKey(deviceID: device.id, isConnected: device.isConnected)) {
             while !Task.isCancelled {
-                portRefusal = device.isConnected ? actions.portRefusal(for: device) : nil
-                guard device.isConnected else { return }
+                // A running or restoring Mac gets no actions, so its port isn't read.
+                let checks = device.isConnected && device.mode.offersUSBActions
+                portRefusal = checks ? actions.portRefusal(for: device) : nil
+                guard checks else { return }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -278,6 +284,28 @@ struct DeviceDetailView: View {
         }
     }
 
+    /// A running Mac or a restoring device: no buttons, and why.
+    private var noActionsSection: some View {
+        Section("Actions") {
+            Label(Self.noActionsText(for: device), systemImage: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Why a running Mac or a restoring device has no actions; empty in
+    /// another mode. A restoring device is named as what it is.
+    nonisolated static func noActionsText(for device: USBDevice) -> String {
+        switch device.mode {
+        case .running:
+            "A running Mac is identified only: Serial Number Reader sends it nothing over USB. The same goes for a Mac in macOS Recovery or Setup Assistant, which looks the same over USB."
+        case .restoring:
+            "This \(device.kindName) is being restored. Serial Number Reader sends it nothing over USB, whichever app runs the restore."
+        case .normal, .recovery, .dfu:
+            ""
+        }
+    }
+
     /// Shown when the device refused Enter Recovery because it doesn't trust
     /// this Mac (iOS 27 and later).
     private var trustGuidance: some View {
@@ -342,6 +370,8 @@ struct DeviceDetailView: View {
             "Restore erases the device; Revive keeps its content. Both use Apple Configurator. Restart and Enter DFU need a USB-C device and an administrator password."
         case .dfu:
             "Restore erases the device; Revive keeps its content. Both use Apple Configurator. Restart needs a USB-C device and an administrator password."
+        case .running, .restoring:
+            Self.noActionsText(for: device)
         }
         if let portRefusal {
             text += " Restart and Enter DFU are off: " + portRefusal.message
@@ -361,6 +391,11 @@ struct DeviceDetailView: View {
             } else if device.mode == .recovery {
                 LabeledContent("Serial Number") {
                     Text(USBDevice.noSRNM)
+                        .foregroundStyle(.secondary)
+                }
+            } else if device.mode == .restoring {
+                LabeledContent("Serial Number") {
+                    Text(USBDevice.notReadableWhileRestoring)
                         .foregroundStyle(.secondary)
                 }
             } else if device.mode == .dfu, device.jamfQuery == nil {
@@ -891,17 +926,22 @@ nonisolated struct DeviceActionAvailability: Equatable {
     struct Offers: Equatable {
         var enterRecovery: Bool
         var bootToNormal: Bool
+        var restart: Bool
         var enterDFU: Bool
         /// Restore and Revive.
         var restore: Bool
         var removeTrust: Bool
 
+        /// A running or restoring Mac is offered nothing (decided by Jordy,
+        /// 2026-12-14).
         init(device: USBDevice) {
-            enterRecovery = device.mode == .normal && device.udid != nil
-            bootToNormal = device.mode == .recovery
-            enterDFU = device.mode != .dfu
-            restore = device.mode != .normal
-            removeTrust = device.mode == .normal && device.isTrusted
+            let usb = device.mode.offersUSBActions
+            enterRecovery = usb && device.mode == .normal && device.udid != nil
+            bootToNormal = usb && device.mode == .recovery
+            restart = usb
+            enterDFU = usb && device.mode != .dfu
+            restore = usb && device.mode != .normal
+            removeTrust = usb && device.mode == .normal && device.isTrusted
         }
     }
 
@@ -929,7 +969,7 @@ nonisolated struct DeviceActionAvailability: Equatable {
         let vdm = ready && portRefusal == nil
         enterRecovery = ready && offers.enterRecovery
         bootToNormal = ready && offers.bootToNormal
-        restart = vdm
+        restart = vdm && offers.restart
         enterDFU = vdm && offers.enterDFU
         restore = ready && offers.restore
             && Self.restoreUnavailableReason(device: device, configuratorAvailable: configuratorAvailable) == nil

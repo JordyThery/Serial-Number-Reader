@@ -228,13 +228,22 @@ final class DeviceActionController {
     nonisolated static let restoreRunning = "A restore or revive is running. Wait until it finishes, then try again."
     /// The message when a device reported no UDID (sidebar, detail and actions).
     nonisolated static let noUDID = "The device reported no UDID."
+    /// The message when an action is asked for a running or restoring Mac.
+    nonisolated static let noUSBActions = "Serial Number Reader sends nothing over USB to a running Mac or a device that is being restored."
 
     /// Where an action for `device` goes: the pretend iPhone while demo mode
     /// is on, the hardware otherwise. Nil, with the reason shown, when the
     /// device doesn't belong there: a real device in demo mode (it isn't
     /// listed, but never reaches the hardware either), or the pretend iPhone
     /// outside demo mode.
+    /// A running or restoring Mac is refused too, before anything else: it
+    /// gets no USB action (decided by Jordy, 2026-12-14); the buttons and the
+    /// Device menu already leave it out.
     private func simulator(for device: USBDevice) -> (demo: DemoUSB?, allowed: Bool) {
+        guard device.mode.offersUSBActions else {
+            lastError = Self.noUSBActions
+            return (nil, false)
+        }
         let isPretend = PretendIPhone.isPretend(device)
         if let demo, demo.isOn {
             if isPretend { return (demo, true) }
@@ -251,11 +260,9 @@ final class DeviceActionController {
     // MARK: - Actions
 
     /// Force-restarts the connected device via USB-PD (admin prompt), on its
-    /// own USB-C port; waits for it to come back (not for a Mac: a Mac that
-    /// starts up doesn't appear on USB).
+    /// own USB-C port; waits for it to come back (a Mac in Running mode).
     func restart(device: USBDevice) {
-        let expectation = device.modelInfo?.isMac == true ? nil : DeviceReturnExpectation.restart(of: device)
-        sendVDM(.reboot, "reboot", to: device, expecting: expectation) { await $0.restart() }
+        sendVDM(.reboot, "reboot", to: device, expecting: .restart(of: device)) { await $0.restart() }
     }
 
     /// Reboots the connected device into DFU mode via USB-PD (admin prompt),

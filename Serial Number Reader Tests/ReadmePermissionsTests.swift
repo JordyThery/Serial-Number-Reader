@@ -218,7 +218,7 @@ struct ReadmePermissionsTests {
     /// request the app sends to Apple stays inside what that permission covers:
     /// GET on `v1/orgDevices` and `v1/mdmServers`, plus the sign-in.
     private static let appleRows = [
-        "View device management services and add devices with Apple Configurator (Apple Business role)",
+        "View device management services, manage default platform assignment, and add devices with Apple Configurator (Apple Business role)",
         "API account (Apple School Manager asks for no role)",
     ]
 

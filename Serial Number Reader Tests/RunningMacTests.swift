@@ -1,0 +1,262 @@
+import Foundation
+import JTKit
+import JTKitTestSupport
+import SwiftUI
+import Testing
+@testable import Serial_Number_Reader
+
+/// A running Apple silicon Mac on a USB-C cable (Running mode) and a Mac in
+/// the restore OS (Restoring mode): how they are recognized, what is read,
+/// the Jamf lookup as a computer, and that neither is offered or sent any USB
+/// action. Made-up identifiers only.
+@MainActor
+@Suite("Running and restoring Macs")
+struct RunningMacTests {
+    private nonisolated static let serial = "PLACEHOLDM01"
+    private nonisolated static let ecid: UInt64 = 0x001A_2B3C_4D5E_6F80
+    private nonisolated static let restoreUDID = "00008122-001A2B3C4D5E6F80"
+
+    /// A Mac as the IORegistry lists it, with made-up values.
+    private func mac(productID: Int = 0x1905, name: String? = "Mac", serial: String? = serial,
+                     version: Int? = 0x1512, id: UInt64 = 0x1000_5881) -> USBDevice? {
+        USBDeviceMonitor.device(entryID: id, productID: productID, productName: name, serialString: serial,
+                                registryECID: Self.ecid, deviceVersion: version, locationID: 0x0010_0000)
+    }
+
+    private func running() throws -> USBDevice { try #require(mac()) }
+    private func restoring() throws -> USBDevice {
+        try #require(mac(productID: 0x12AC, serial: Self.restoreUDID, id: 0x1000_5882))
+    }
+
+    // MARK: Recognition
+
+    @Test("Apple vendor, 0x1901–0x1905 and the USB name “Mac”: Running, with the serial and ECID")
+    func recognized() throws {
+        let device = try running()
+        #expect(device.mode == .running)
+        #expect(device.serialNumber == Self.serial)
+        #expect(device.ecid == "001A2B3C4D5E6F80")
+        #expect(device.descriptor == nil && device.udid == nil)
+        #expect(device.identityKey == Self.serial)
+        #expect(device.serialStatusText == Self.serial)
+
+        for productID in 0x1901...0x1905 {
+            #expect(mac(productID: productID)?.mode == .running)
+        }
+    }
+
+    @Test("Not a running Mac: another product ID, or another USB name")
+    func notRecognized() {
+        #expect(mac(productID: 0x1900) == nil)
+        #expect(mac(productID: 0x1906) == nil)
+        #expect(mac(name: "Thunderbolt Bridge") == nil)
+        #expect(mac(name: nil) == nil)
+        // A booted iPhone is still Normal; an iPhone in the restore OS is Restoring (see restoringIPhoneAndIPad).
+        #expect(mac(productID: 0x12A8, name: "iPhone", serial: Self.restoreUDID)?.mode == .normal)
+        #expect(mac(productID: 0x12AC, name: "iPhone", serial: Self.restoreUDID)?.mode == .restoring)
+    }
+
+    @Test("A serial string that is empty gives no serial number and no lookup")
+    func noSerial() throws {
+        let device = try #require(mac(serial: "  "))
+        #expect(device.serialNumber == nil)
+        #expect(device.jamfQuery == nil)
+        #expect(device.serialStatusText == "Not reported over USB")
+    }
+
+    // MARK: Model from the USB device version
+
+    @Test("The model from the device version, only when the model list has that exact identifier")
+    func modelFromVersion() throws {
+        // Both seen on hardware (2026-12-14).
+        #expect(try running().modelInfo?.identifier == "Mac15,12")
+        #expect(try running().modelDisplayName == "MacBook Air (13-inch, M3, 2024)")
+        #expect(mac(version: 0x1703)?.modelInfo?.identifier == "Mac17,3")
+
+        // Not in the list, not BCD, zero, or missing: no model, shown as “Mac”.
+        for version in [0x9999, 0x151A, 0x1A12, 0x0000, 0x1500, 0x1_0000] {
+            #expect(ModelDatabase.shared.mac(usbDeviceVersion: version) == nil, "0x\(String(version, radix: 16))")
+        }
+        let unknown = try #require(mac(version: 0x9999))
+        #expect(unknown.modelInfo == nil)
+        #expect(unknown.modelDisplayName == "Mac")
+        #expect(mac(version: nil)?.modelInfo == nil)
+    }
+
+    // MARK: Lookups
+
+    @Test("Looked up in Jamf by its serial number, as a computer")
+    func jamfComputerLookup() async throws {
+        let device = try running()
+        #expect(device.jamfQuery == .serialNumber(Self.serial))
+        #expect(device.computerLookup == .always)
+        // Also without a known model.
+        #expect(mac(version: 0x9999)?.computerLookup == .always)
+
+        let server = MockServer { request in
+            switch request.path {
+            case "/api/oauth/token":
+                return .json(200, #"{"access_token": "t", "expires_in": 1200}"#)
+            case "/api/v2/mobile-devices/detail":
+                return .json(200, #"{"totalCount": 0, "results": []}"#)
+            default:
+                return .json(200, #"{"totalCount": 1, "results": [{"id": "42", "general": {"name": "Lab Mac"}, "hardware": {"serialNumber": "\#(Self.serial)"}}]}"#)
+            }
+        }
+        let config = try #require(JamfConfiguration.make(
+            urlString: "pro.example.com", credentials: .clientCredentials(clientID: "c", clientSecret: "s")))
+        let client = try JamfService(configuration: config, recorder: RequestRecorder(
+            session: server.session, log: ActivityLog(), service: "Jamf Pro", connection: "Test"))
+
+        let query = try #require(device.jamfQuery)
+        let record = try #require(try await client.lookup(query, computers: device.computerLookup).record)
+        #expect(record.kind == .computer)
+        #expect(record.name == "Lab Mac")
+        #expect(server.requests.contains { $0.path == "/api/v4/computers-inventory"
+            && $0.queryValue("filter")?.contains(Self.serial) == true })
+    }
+
+    @Test("The session export lists a running Mac in Running mode with its serial")
+    func export() throws {
+        let row = SessionExport.row(for: try running(), jamf: .noMatch)
+        #expect(row.mode == "Running")
+        #expect(row.serialNumber == Self.serial)
+        #expect(row.modelIdentifier == "Mac15,12")
+    }
+
+    // MARK: A Mac mid-restore
+
+    @Test("The restore OS named “Mac” is Restoring: a Mac, no serial, no lookup, linked to the restore by its ECID")
+    func restoringMac() throws {
+        let device = try restoring()
+        #expect(device.mode == .restoring)
+        #expect(device.serialNumber == nil)
+        #expect(device.jamfQuery == nil)
+        #expect(device.computerLookup == .always)
+        #expect(device.serialStatusText == USBDevice.notReadableWhileRestoring)
+        #expect(device.modelInfo?.isMac == true)
+        #expect(device.configuratorECID != nil)
+        #expect(device.mode.color == .blue)
+        #expect(device.kindName == "Mac")
+        #expect(DeviceDetailView.noActionsText(for: device).hasPrefix("This Mac is being restored."))
+    }
+
+    @Test("An iPhone or iPad in the restore OS is Restoring too, whoever runs the restore: no actions, no lockdown read")
+    func restoringIPhoneAndIPad() async throws {
+        let trap = TrapHardware()
+        let log = ActivityLog()
+        let monitor = USBDeviceMonitor(hardware: trap)
+        let actions = DeviceActionController(activityLog: log, hardware: trap)
+        for (index, name) in ["iPhone", "iPad"].enumerated() {
+            // The version number would read as a Mac model; only a device named "Mac" gets one.
+            let device = try #require(mac(productID: 0x12AC, name: name, serial: Self.restoreUDID, version: 0x1512,
+                                          id: 0x1000_5890 + UInt64(index)))
+            #expect(device.mode == .restoring)
+            #expect(device.modelInfo == nil && !device.isMacByUSBName)
+            #expect(device.kindName == name)
+            #expect(device.serialNumber == nil && device.jamfQuery == nil)
+            #expect(device.computerLookup == .skip)
+            #expect(device.udid == Self.restoreUDID && device.configuratorECID != nil)
+            #expect(DeviceDetailView.noActionsText(for: device).hasPrefix("This \(name) is being restored."))
+
+            let offers = DeviceActionAvailability.Offers(device: device)
+            #expect(!offers.enterRecovery && !offers.bootToNormal && !offers.restart
+                    && !offers.enterDFU && !offers.restore && !offers.removeTrust)
+            let can = DeviceActionAvailability(device: device, busy: false, editingAssetTag: false, portRefusal: nil,
+                                               configuratorAvailable: true, jamfState: .noMatch)
+            #expect(!can.enterRecovery && !can.restart && !can.enterDFU && !can.restore && !can.removeTrust)
+
+            monitor.add(device)
+            monitor.refreshTrust(deviceID: device.id)
+            actions.restart(device: device)
+            actions.enterDFU(device: device)
+            actions.enterRecovery(device: device)
+            actions.bootToNormal(device: device)
+            actions.removeTrust(device: device) {}
+            #expect(actions.runningAction == nil)
+            #expect(actions.lastError == DeviceActionController.noUSBActions)
+        }
+        await actions.currentTask?.value
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(monitor.devices.count == 2 && monitor.devices.allSatisfy { $0.mode == .restoring })
+        #expect(trap.calls.isEmpty, "no lockdown read, port check or action: \(trap.calls)")
+        #expect(log.entries.isEmpty)
+    }
+
+    // MARK: No actions
+
+    @Test("Neither a running nor a restoring Mac is offered any action, whoever runs the restore")
+    func noActionsOffered() throws {
+        for device in [try running(), try restoring()] {
+            let offers = DeviceActionAvailability.Offers(device: device)
+            #expect(!offers.enterRecovery && !offers.bootToNormal && !offers.restart
+                    && !offers.enterDFU && !offers.restore && !offers.removeTrust)
+            // Not busy, port reachable, Configurator installed: still nothing.
+            let can = DeviceActionAvailability(device: device, busy: false, editingAssetTag: false, portRefusal: nil,
+                                               configuratorAvailable: true, jamfState: .noMatch)
+            #expect(!can.enterRecovery && !can.bootToNormal && !can.restart
+                    && !can.enterDFU && !can.restore && !can.removeTrust)
+            #expect(can.retryLookup)
+        }
+    }
+
+    @Test("An action asked for anyway is refused before anything reaches the hardware; no lockdown read on arrival")
+    func actionsRefused() async throws {
+        let trap = TrapHardware()
+        let log = ActivityLog()
+        let monitor = USBDeviceMonitor(hardware: trap)
+        let actions = DeviceActionController(activityLog: log, hardware: trap)
+        for device in [try running(), try restoring()] {
+            monitor.add(device)
+            monitor.refreshTrust(deviceID: device.id)
+            actions.restart(device: device)
+            actions.enterDFU(device: device)
+            actions.enterRecovery(device: device)
+            actions.bootToNormal(device: device)
+            actions.removeTrust(device: device) {}
+            #expect(actions.runningAction == nil)
+            #expect(actions.lastError == DeviceActionController.noUSBActions)
+        }
+        await actions.currentTask?.value
+        #expect(monitor.devices.count == 2)
+        #expect(trap.calls.isEmpty, "\(trap.calls)")
+        #expect(log.entries.isEmpty)
+    }
+
+    @Test("The words for a running or restoring Mac never mention an iPhone, iOS or trust")
+    func noIPhoneWording() throws {
+        for device in [try running(), try restoring()] {
+            let mode = device.mode
+            let text = DeviceDetailView.noActionsText(for: device)
+            #expect(!text.isEmpty)
+            for word in ["iPhone", "iPad", "iOS", "Trust"] {
+                #expect(!text.contains(word), "\(mode): \(word)")
+            }
+        }
+        #expect(DeviceDetailView.noActionsText(for: try running()).contains("macOS Recovery"))
+    }
+
+    // MARK: Demo mode
+
+    @Test("Demo mode is untouched: a running Mac isn't listed, read or sent anything")
+    func demoModeUntouched() throws {
+        let trap = TrapHardware()
+        let mode = DemoMode(key: "demoMode", arguments: ["app", DemoMode.launchArgument, "YES"])
+        let usb = DemoUSB(mode: mode, rebootTime: .zero, stepTime: .zero)
+        let monitor = USBDeviceMonitor(hardware: trap, demo: usb)
+        let actions = DeviceActionController(activityLog: ActivityLog(), hardware: trap, demo: usb)
+        monitor.start()
+        defer { monitor.stop() }
+
+        let device = try running()
+        monitor.add(device)
+        #expect(monitor.devices.allSatisfy(PretendIPhone.isPretend))
+        #expect(!monitor.devices.contains { $0.mode == .running })
+        actions.restart(device: device)
+        #expect(actions.runningAction == nil)
+        #expect(trap.calls.allSatisfy { $0 == "Configurator lookup" }, "\(trap.calls)")
+        // The pretend iPhone is still a booted iPhone with its actions.
+        let pretend = try #require(monitor.devices.first)
+        #expect(pretend.mode == .normal && DeviceActionAvailability.Offers(device: pretend).restart)
+    }
+}

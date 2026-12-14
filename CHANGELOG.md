@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Running Macs are identified over USB-C:** an Apple silicon Mac that is
+  started up and connected to this Mac with a USB-C cable now appears in the
+  list in **Running** mode, with its serial number, ECID and model, also at the
+  login window, in Setup Assistant and in macOS Recovery. It is looked up in
+  Jamf as a computer and in Apple Business or Apple School Manager, and its
+  asset tag can be edited. Serial Number Reader sends a running Mac nothing
+  over USB, so no actions are offered for it.
+- After **Restart** or **Restore** of a Mac, the app confirms the Mac is back
+  once it appears in Running mode. A Mac that doesn’t appear is reported as
+  sent but not confirmed, never as failed.
+
+### Changed
+
+- When Jamf refuses the sign-in, the message now says plainly that the client
+  ID and secret (or the username and password) aren’t accepted. The activity
+  log keeps the technical details.
+
+### Fixed
+
+- A Mac in the middle of a restore now shows as a Mac in **Restoring** mode,
+  without actions, whichever app runs the restore. It was shown as an iPhone
+  in Normal mode, with iPhone actions and wording.
+- During a restore by another tool, the device shows as restoring and no
+  actions are offered.
+
 ## 1.7.3 — 2026-12-03
 
 ### Changed

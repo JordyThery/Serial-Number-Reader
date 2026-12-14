@@ -120,6 +120,19 @@ AppleUSB30XHCIARMPort usb-drd2-port-ss    UsbIOPort = …/hpm2@8/…/Port-USB-C@
 | Intel Mac | Not tested; no Intel Mac available. **Correction:** the app runs on macOS 14 and later (the 27.0 in the project file is only the project default; the app target is 14.0), and the released app is universal (Intel and Apple silicon), so an Intel Mac on macOS 14, 15 or 26 does run it. See "Intel Macs" below. |
 | Other Apple Silicon models (Mac mini, Mac Studio, iMac, front ports, MacBook Air) | Not tested. The refusal rules cover a model where the property is missing. Worth one `ioreg` reading on each model Jordy has. |
 
+**Note (2026-12-14):** "a booted Mac on a cable" above, and in "No form
+without a device" below, is no longer a device the app can't see. A running
+Apple silicon Mac on a USB-C cable appears on USB as 0x1901–0x1905 named
+"Mac" (0x1905 checked by Jordy on 2026-12-14), and a Mac mid-restore as
+0x12AC named "Mac". Since 1.8.0 the app lists them in Running and Restoring
+mode (Restoring for every 0x12AC device, iPhones and iPads included), but
+offers them no Restart or Enter DFU (decided by Jordy, 2026-12-14),
+so the outcome above is unchanged: such a Mac is never a target.
+0x1901–0x1905 isn't in `USBCPort`'s Apple device products either. 0x12AC is,
+because it lies inside the booted range, so for a restoring device the
+refusal rests on the app (no button, no menu item, and the action
+controller refuses it), not on the root helper.
+
 ## Intel Macs
 
 What 1.6.0 does there, read from the code (not tested on hardware): Restart

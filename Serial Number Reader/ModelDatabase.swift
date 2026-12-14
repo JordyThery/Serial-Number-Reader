@@ -65,6 +65,27 @@ nonisolated final class ModelDatabase: Sendable {
         ModelInfo(identifier: identifier, marketingName: models[identifier])
     }
 
+    /// A running (or restoring) Mac's model from its USB device version,
+    /// which reads as the model identifier's numbers in BCD: 0x1512 is
+    /// "Mac15,12", 0x1703 "Mac17,3" (seen on both, 2026-12-14). Only when the
+    /// model list has exactly that identifier; nil otherwise, so an older
+    /// naming scheme ("MacBookAir10,1") or a guess never shows as a model.
+    func mac(usbDeviceVersion version: Int) -> ModelInfo? {
+        guard (0...0xFFFF).contains(version) else { return nil }
+        /// One byte as two decimal digits, or nil when a nibble isn't 0–9.
+        func decimal(_ byte: Int) -> Int? {
+            let high = byte >> 4, low = byte & 0xF
+            guard high < 10, low < 10 else { return nil }
+            return high * 10 + low
+        }
+        guard let major = decimal(version >> 8), let minor = decimal(version & 0xFF),
+              major > 0, minor > 0
+        else { return nil }
+        let identifier = "Mac\(major),\(minor)"
+        guard let name = models[identifier] else { return nil }
+        return ModelInfo(identifier: identifier, marketingName: name)
+    }
+
     /// The chip ID (CPID) of a model identifier, from the board mapping.
     func chipID(forIdentifier identifier: String) -> UInt32? {
         boards.first { $0.value == identifier }
