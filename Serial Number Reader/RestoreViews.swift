@@ -62,6 +62,12 @@ struct RestoreSheet: View {
                 .padding(6)
             }
 
+            if let modeRefusal = device.restoreModeRefusal {
+                TintedLabel(modeRefusal, systemImage: "xmark.octagon.fill", tint: .red)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 WarningLabel("All content and settings on the device are erased.")
                 Text("Activation Lock stays in place. Devices enrolled through Automated Device Enrollment re-enroll in Jamf during setup. The first restore of a version downloads several GB. Keep the device connected and Serial Number Reader open until it finishes.")
@@ -144,7 +150,9 @@ struct RestoreSheet: View {
     }
 
     private var canRestore: Bool {
-        guard device.configuratorECID != nil, !restore.isRunning else { return false }
+        // Only while the device is still connected in Recovery or DFU mode;
+        // the controller checks again when the restore starts.
+        guard device.configuratorECID != nil, !restore.isRunning, device.restoreModeRefusal == nil else { return false }
         switch source {
         case .latest:
             return true
@@ -232,6 +240,12 @@ struct ReviveSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if let modeRefusal = device.restoreModeRefusal {
+                TintedLabel(modeRefusal, systemImage: "xmark.octagon.fill", tint: .red)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             // the buttons stay at the bottom when the sheet is made taller
             Spacer(minLength: 0)
             HStack {
@@ -252,7 +266,9 @@ struct ReviveSheet: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(device.configuratorECID == nil || restore.isRunning)
+                // Only while the device is still connected in Recovery or
+                // DFU mode; the controller checks again when the revive starts.
+                .disabled(device.configuratorECID == nil || restore.isRunning || device.restoreModeRefusal != nil)
             }
         }
         .padding(20)
@@ -260,6 +276,15 @@ struct ReviveSheet: View {
         .frame(minWidth: 420, idealWidth: 460, maxWidth: 900, maxHeight: .infinity, alignment: .topLeading)
         .background(ResizableSheetWindow())
         .restoreRefusalAlert($refusal)
+    }
+}
+
+extension USBDevice {
+    /// Why the Restore or Revive sheet can't go ahead for this row: it was
+    /// unplugged or left Recovery or DFU mode (a device that changes mode
+    /// gets a new row; the old one is marked disconnected). Nil when it can.
+    var restoreModeRefusal: String? {
+        RestoreController.modeRefusal(isConnected ? mode : nil)
     }
 }
 

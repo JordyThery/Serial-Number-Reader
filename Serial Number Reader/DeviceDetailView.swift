@@ -1096,7 +1096,7 @@ nonisolated struct DeviceActionAvailability: Equatable {
             bootToNormal = other && device.mode == .recovery
             restart = power
             enterDFU = power && device.mode != .dfu
-            restore = other && device.mode != .normal
+            restore = other && device.mode.acceptsRestore
             removeTrust = other && device.mode == .normal && device.isTrusted
         }
     }

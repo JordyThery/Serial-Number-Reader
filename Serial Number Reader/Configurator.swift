@@ -46,17 +46,96 @@ nonisolated enum Configurator {
 
     // MARK: - Locating cfgutil
 
-    /// The cfgutil inside Apple Configurator, wherever it's installed.
-    static var cfgutilURL: URL? {
-        var candidates: [URL] = []
+    /// Where Apple Configurator is looked for: its usual place first, then
+    /// wherever LaunchServices says it is.
+    private static var candidates: [URL] {
+        var candidates = [URL(fileURLWithPath: "/Applications/Apple Configurator.app/Contents/MacOS/cfgutil")]
         if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
-            candidates.append(app.appending(path: "Contents/MacOS/cfgutil"))
+            let url = app.appending(path: "Contents/MacOS/cfgutil")
+            if !candidates.contains(where: { $0.standardizedFileURL == url.standardizedFileURL }) {
+                candidates.append(url)
+            }
         }
-        candidates.append(URL(fileURLWithPath: "/Applications/Apple Configurator.app/Contents/MacOS/cfgutil"))
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+        return candidates.filter { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    /// The cfgutil inside Apple Configurator, wherever it's installed, and
+    /// only when Apple signed it (`isSignedByApple`). For the buttons: the
+    /// answer is kept while the file stays the same (`signatureCache`);
+    /// every launch checks again without it (`verifiedCfgutil`).
+    static var cfgutilURL: URL? {
+        candidates.first { url in
+            let key = fileIdentity(url)
+            if let key, let known = signatureCache.withLock({ $0[url.path] }), known.key == key { return known.signed }
+            let signed = isSignedByApple(url)
+            if let key { signatureCache.withLock { $0[url.path] = (key, signed) } }
+            return signed
+        }
+    }
+
+    /// The last signature answer per path, with the file it was for.
+    private static let signatureCache = OSAllocatedUnfairLock(initialState: [String: (key: String, signed: Bool)]())
+
+    /// The file as it is now: inode, size and modification date.
+    private static func fileIdentity(_ url: URL) -> String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        let inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+        let size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
+        let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+        return "\(inode)-\(size)-\(modified)"
     }
 
     static var isAvailable: Bool { cfgutilURL != nil }
+
+    /// Apple's own requirement for cfgutil, as Apple Configurator from the
+    /// App Store (and Apple's Developer ID builds) carry it: the identifier
+    /// `com.apple.configurator.cfgutil`, signed through Apple's root, by the
+    /// Mac App Store or by Apple's own team; or an Apple system binary.
+    nonisolated static let cfgutilRequirement = """
+        identifier "com.apple.configurator.cfgutil" and (anchor apple or (anchor apple generic and \
+        (certificate leaf[field.1.2.840.113635.100.6.1.9] or (certificate 1[field.1.2.840.113635.100.6.2.6] \
+        and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "\(appleTeamID)"))))
+        """
+    /// Apple's team identifier on Apple Configurator.
+    nonisolated static let appleTeamID = "4WXS7A4F54"
+
+    /// Whether the file at `url` is Apple's cfgutil: a valid signature that
+    /// meets `cfgutilRequirement`, and Apple's team identifier when it has
+    /// one (an App Store signature, where the requirement alone would accept
+    /// any App Store app's code with that identifier). A copy of Apple
+    /// Configurator from elsewhere, or any other file in its place, is
+    /// never run.
+    nonisolated static func isSignedByApple(_ url: URL) -> Bool {
+        var code: SecStaticCode?
+        var requirement: SecRequirement?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(cfgutilRequirement as CFString, [], &requirement) == errSecSuccess,
+              let requirement,
+              SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures),
+                                         requirement) == errSecSuccess
+        else {
+            logger.error("cfgutil refused: not signed by Apple")
+            return false
+        }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
+        else { return false }
+        let team = (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+        if let team { return team == appleTeamID }
+        // No team identifier: only an Apple system binary.
+        var platform: SecRequirement?
+        return SecRequirementCreateWithString("anchor apple" as CFString, [], &platform) == errSecSuccess
+            && platform.map { SecStaticCodeCheckValidity(code, [], $0) == errSecSuccess } == true
+    }
+
+    /// The cfgutil to launch now: checked again just before it runs, so a
+    /// file changed since the last look isn't run. Throws `notInstalled`, or
+    /// `notSignedByApple` when Apple Configurator is there but isn't Apple's.
+    static func verifiedCfgutil() throws -> URL {
+        let found = candidates
+        if let url = found.first(where: isSignedByApple) { return url }
+        throw Failure(message: found.isEmpty ? notInstalled : notSignedByApple)
+    }
 
     // MARK: - Commands
 
@@ -98,7 +177,7 @@ nonisolated enum Configurator {
                 do {
                     // Second safeguard behind LiveUSBHardware: cfgutil never starts under tests.
                     try USBGuard.shared.check("cfgutil \(command)")
-                    guard let cfgutil = cfgutilURL else { throw Failure(message: notInstalled) }
+                    let cfgutil = try verifiedCfgutil()
                     let process = Process()
                     process.executableURL = cfgutil
                     process.arguments = arguments
@@ -229,12 +308,15 @@ nonisolated enum Configurator {
     private static func runToCompletion(_ arguments: [String]) throws -> ProcessOutput {
         // Second safeguard behind LiveUSBHardware: cfgutil never starts under tests.
         try USBGuard.shared.check("cfgutil \(arguments.last ?? "")")
-        guard let cfgutil = cfgutilURL else { throw Failure(message: notInstalled) }
+        let cfgutil = try verifiedCfgutil()
         return try ProcessOutput.run(cfgutil, arguments)
     }
 
     /// Why Restore, Revive and Remove Trust can't run without it.
     static let notInstalled = "Apple Configurator isn’t installed."
+    /// A copy of Apple Configurator that Apple didn't sign: never run.
+    static let notSignedByApple =
+        "The installed Apple Configurator isn’t signed by Apple, so Serial Number Reader won’t use it. Install Apple Configurator from the App Store, then try again."
     /// The same, for a disabled button's tooltip.
     static let notInstalledHelp = "Apple Configurator isn’t installed (free on the App Store)."
 }

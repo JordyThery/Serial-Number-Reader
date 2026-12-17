@@ -116,21 +116,56 @@ final class RestoreController {
     }
 
 
+    /// The mode of the connected device with this ECID right now, nil when
+    /// none is connected (`connectedMode(ofECID:among:)` over the device
+    /// list). Asked right before a job starts, whatever the sheet showed: a
+    /// device that left Recovery or DFU mode, or was unplugged, is refused.
+    private let deviceMode: @MainActor (String) -> DeviceMode?
+
+    /// - Parameter deviceMode: the mode of the connected device with an ECID
+    ///   (the app: the monitor's list, demo mode's included). Required, so
+    ///   no job can start without that check.
     init(activityLog: ActivityLog? = nil, demo: DemoUSB? = nil,
+         deviceMode: @escaping @MainActor (String) -> DeviceMode?,
          run: @escaping @Sendable (Configurator.Operation, String) -> AsyncThrowingStream<ConfiguratorEvent, any Error>
             = { LiveUSBHardware().runConfigurator($0, ecid: $1) }) {
         self.activityLog = activityLog
         self.demo = demo
+        self.deviceMode = deviceMode
         self.run = run
+    }
+
+    /// The mode of the connected row with this ECID, nil when none is
+    /// connected. When rows disagree, one not in Recovery or DFU mode wins,
+    /// so a doubtful case is refused.
+    static func connectedMode(ofECID ecid: String, among devices: [USBDevice]) -> DeviceMode? {
+        guard let wanted = Configurator.normalizedECID(ecid) else { return nil }
+        let modes = devices.filter { $0.isConnected && $0.normalizedECID == wanted }.map(\.mode)
+        return modes.first { !$0.acceptsRestore } ?? modes.first
+    }
+
+    /// The device is no longer connected when a job is asked for.
+    nonisolated static let deviceGone =
+        "The device is no longer connected. Connect it again in Recovery or DFU mode, then try again."
+    /// The device is connected, but no longer in Recovery or DFU mode.
+    nonisolated static let notInRecoveryOrDFU =
+        "The device is no longer in Recovery or DFU mode. Restore and Revive work only in those modes. Put the device in Recovery or DFU mode again, then try again."
+
+    /// Why a Restore or Revive can't start for a device in `mode` (nil: not
+    /// connected), or nil when it can.
+    nonisolated static func modeRefusal(_ mode: DeviceMode?) -> String? {
+        guard let mode else { return deviceGone }
+        return mode.acceptsRestore ? nil : notInRecoveryOrDFU
     }
 
     /// Why the last `start` was refused, for the sheet to show; nil after a start.
     private(set) var refusal: String?
 
     /// Starts a Restore or Revive for one device. Refused (nil, with the
-    /// reason in `refusal`) while another job is running, and for a device
-    /// that doesn't belong to the current mode: a real one in demo mode, the
-    /// pretend iPhone outside it.
+    /// reason in `refusal`) while another job is running, for a device
+    /// that doesn't belong to the current mode (a real one in demo mode, the
+    /// pretend iPhone outside it), and for a device that isn't connected in
+    /// Recovery or DFU mode at this moment.
     ///
     /// - Parameters:
     ///   - serialNumber: named in the activity log, when known.
@@ -157,6 +192,13 @@ final class RestoreController {
         guard simulated == PretendIPhone.isPretend(ecid: ecid) else {
             logger.error("Restore refused: \(simulated ? "a real device in Demo Mode" : "the pretend iPhone outside Demo Mode", privacy: .public)")
             refusal = simulated ? PretendIPhone.realDeviceRefusal : PretendIPhone.refusal
+            return nil
+        }
+        // Checked here, right before Apple Configurator starts, not only in
+        // the sheet: the device may have left Recovery or DFU mode meanwhile.
+        if let modeRefusal = Self.modeRefusal(deviceMode(ecid)) {
+            logger.error("Restore refused: the device isn’t connected in Recovery or DFU mode")
+            refusal = modeRefusal
             return nil
         }
         refusal = nil

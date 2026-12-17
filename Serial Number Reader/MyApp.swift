@@ -24,14 +24,20 @@ struct MyApp {
 /// or Revive runs, and the USB actions, linked to it so neither starts while
 /// the other runs; and the device list both watch for a device to come back.
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let monitor = USBDeviceMonitor(demo: AppDemo.usb)
-    let restore = RestoreController(activityLog: .app, demo: AppDemo.usb)
+    let monitor: USBDeviceMonitor
+    let restore: RestoreController
     let actions = DeviceActionController(activityLog: .app, demo: AppDemo.usb)
     /// Opens the main window again (set by the window itself): closing it
     /// quits the app, and Keep Running during a restore brings it back.
     var reopenMainWindow: (() -> Void)?
 
     override init() {
+        let monitor = USBDeviceMonitor(demo: AppDemo.usb)
+        self.monitor = monitor
+        // A Restore or Revive checks the device list right before it starts:
+        // only a device still connected in Recovery or DFU mode.
+        restore = RestoreController(activityLog: .app, demo: AppDemo.usb,
+                                    deviceMode: { RestoreController.connectedMode(ofECID: $0, among: monitor.devices) })
         super.init()
         actions.restore = restore
         restore.actions = actions

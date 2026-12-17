@@ -28,6 +28,11 @@ nonisolated enum DeviceMode: String, Sendable {
         case .running, .restoring: false
         }
     }
+
+    /// Whether a Restore or Revive may start in this mode: Recovery or DFU
+    /// only. Checked by the sheets and again by `RestoreController` right
+    /// before it starts Apple Configurator.
+    var acceptsRestore: Bool { self == .recovery || self == .dfu }
 }
 
 /// What to look up in Jamf Pro or Jamf School for a given device.
