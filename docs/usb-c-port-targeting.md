@@ -269,9 +269,17 @@ are refused.
   couldn't load the Apple silicon port interface).
 - The buttons are offered for every device whose own port is known, whatever
   else is connected.
-- Exit codes: 5 = refused by the port check, or the port changed before
-  sending; 6 = sent, but the device's reply was missed. After 6, and after a
-  normal send, the app watches for the same device (`DeviceReturnWatch`).
+- Exit codes: 2 = the port register says nothing is connected; 3 = the port
+  controller couldn't be opened, read or written (from 1.9.1 also when it
+  can't be opened for the connection check); 5 = refused by the port check, or
+  the port changed before sending; 6 = sent, but the device's reply was
+  missed; 7 (1.9.1) = the root side's copy of the app didn't pass its
+  signature check, nothing ran. After 6, and after a normal send, the app
+  watches for the same device (`DeviceReturnWatch`).
+- From 1.9.1 the window in step 7's signature check is closed on the root
+  side: after the password the app is copied into a folder only root can
+  open, the copy is checked against the running app's code requirement, and
+  only the copy runs.
 - Tests: `USBCPortTests` and `PrivilegedVDMTests` on made-up registry data
   (every refusal above, two devices, a charger, port numbers as bytes, a loop
   in the registry). The real send stays a manual hardware check.
