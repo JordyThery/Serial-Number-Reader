@@ -473,9 +473,21 @@ nonisolated enum FirmwareSigning {
         let signed: Bool
     }
 
-    /// What the pretend iPhone's Restore sheet shows in demo mode: a made-up
-    /// signed release, so demo mode never asks ipsw.me.
-    static let demoLatest = Firmware(version: "26.0", build: "23A0042", signed: true)
+    /// What the pretend iPhone's Restore sheet shows in demo mode: the
+    /// version it runs, as a made-up signed release, so demo mode never
+    /// asks ipsw.me.
+    static var demoLatest: Firmware {
+        Firmware(version: PretendIPhone.sample?.osVersion ?? "27.0.1", build: PretendIPhone.build, signed: true)
+    }
+
+    /// Only a model identifier ("iPhone17,3") is sent to ipsw.me.
+    static func isModelIdentifier(_ value: String) -> Bool {
+        value.wholeMatch(of: #/[A-Za-z]+[0-9]+,[0-9]+/#) != nil
+    }
+    /// Only a build number ("25A0042", "22G100a") is sent to ipsw.me.
+    static func isBuildNumber(_ value: String) -> Bool {
+        value.wholeMatch(of: #/[0-9A-Za-z]{4,10}/#) != nil
+    }
 
     /// A specific build's signing status, as far as ipsw.me knows it.
     enum Status: Equatable, Sendable {
@@ -491,7 +503,9 @@ nonisolated enum FirmwareSigning {
     /// - Parameter pretendDevice: the pretend iPhone (demo mode): no lookup, signed.
     static func isSigned(productType: String, build: String, pretendDevice: Bool = false) async -> Status {
         if pretendDevice { return .signed }
-        guard let url = URL(string: "https://api.ipsw.me/v4/ipsw/\(productType)/\(build)") else { return .notChecked }
+        // Nothing else than a model identifier and a build leaves the Mac.
+        guard isModelIdentifier(productType), isBuildNumber(build),
+              let url = URL(string: "https://api.ipsw.me/v4/ipsw/\(productType)/\(build)") else { return .notChecked }
         struct Response: Decodable { let signed: Bool }
         switch await answer(url) as Answer<Response> {
         case .value(let response): return response.signed ? .signed : .notSigned
@@ -504,7 +518,7 @@ nonisolated enum FirmwareSigning {
     /// - Parameter pretendDevice: the pretend iPhone (demo mode): no lookup, `demoLatest`.
     static func latestSigned(productType: String, pretendDevice: Bool = false) async -> Firmware? {
         if pretendDevice { return demoLatest }
-        guard let url = URL(string: "https://api.ipsw.me/v4/device/\(productType)?type=ipsw") else { return nil }
+        guard isModelIdentifier(productType), let url = URL(string: "https://api.ipsw.me/v4/device/\(productType)?type=ipsw") else { return nil }
         struct Response: Decodable {
             struct Entry: Decodable { let version: String; let buildid: String; let signed: Bool }
             let firmwares: [Entry]

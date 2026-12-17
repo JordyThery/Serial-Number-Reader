@@ -116,8 +116,9 @@ struct SerialNumberReaderApp: App {
                 DeviceMenu()
             }
             CommandGroup(replacing: .importExport) {
+                // ⇧⌘E: ⌘E is macOS's Use Selection for Find.
                 Button("Export Session…") { SessionExport.presentSavePanel(rows: sessionRows) }
-                    .keyboardShortcut("e")
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
                     .disabled(monitor.devices.isEmpty)
                 Button("Copy All Serial Numbers") { SessionExport.copySerials(rows: sessionRows) }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
@@ -143,7 +144,7 @@ struct SerialNumberReaderApp: App {
         // JTKit's shared activity log (Window › Activity Log, ⇧⌘L).
         ActivityLogWindow(
             log: jamf.activityLog,
-            emptyDescription: "Sign-ins, Jamf lookups, asset tag changes, connection tests, retries and USB actions appear here as they happen."
+            emptyDescription: "Sign-ins, Jamf, Apple Business and Apple School Manager lookups, asset tag changes, connection tests, retries, USB actions, restores and revives appear here as they happen."
         )
     }
 

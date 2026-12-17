@@ -70,7 +70,7 @@ struct RestoreSheet: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 WarningLabel("All content and settings on the device are erased.")
-                Text("Activation Lock stays in place. Devices enrolled through Automated Device Enrollment re-enroll in Jamf during setup. The first restore of a version downloads several GB. Keep the device connected and Serial Number Reader open until it finishes.")
+                Text("Activation Lock stays in place. Devices enrolled through Automated Device Enrollment re-enroll in their device management service during setup. The first restore of a version downloads several GB. Keep the device connected and Serial Number Reader open until it finishes.")
                     .foregroundStyle(.secondary)
             }
             .font(.callout)
@@ -95,6 +95,12 @@ struct RestoreSheet: View {
         // Attached to the sheet, so the app's other windows stay usable.
         .fileImporter(isPresented: $choosingIPSW, allowedContentTypes: [UTType(filenameExtension: "ipsw") ?? .data]) { result in
             guard case .success(let url) = result else { return }
+            // The previous file's result goes at once, with the new file:
+            // the button never sees the new file with the old check.
+            ipswInfo = nil
+            ipswError = nil
+            ipswSigned = nil
+            checkingIPSW = true
             ipswURL = url
             Task { await checkIPSW(url) }
         }

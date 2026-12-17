@@ -15,6 +15,8 @@ nonisolated enum PretendIPhone {
     static let ecid = "00DE0DE0DE0DE042"
     /// The iPhone 16's chip and board, as its Recovery descriptor reports them.
     static let cpid = "8140"
+    /// The made-up build the pretend iPhone reports, and its Restore sheet's latest.
+    static let build = "25A0042"
     static let bdid = "08"
     static let locationID: UInt32 = 0xDE00_0000
 
@@ -236,7 +238,7 @@ final class DemoUSB {
                 id: nextID, mode: .normal, productID: 0x12A8, usbProductName: "iPhone",
                 descriptor: nil, udid: udid, modelInfo: model,
                 lockdownInfo: LockdownDeviceInfo(productType: sample.modelIdentifier, productVersion: sample.osVersion,
-                                                 buildVersion: "25A0042", deviceClass: "iPhone", deviceName: deviceName),
+                                                 buildVersion: PretendIPhone.build, deviceClass: "iPhone", deviceName: deviceName),
                 locationID: PretendIPhone.locationID, configurator: configurator, isTrusted: isTrusted,
                 connectedAt: .now)
         case .recovery:

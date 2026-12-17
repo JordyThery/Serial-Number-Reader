@@ -94,6 +94,12 @@ struct DeviceDetailView: View {
         .sheet(isPresented: $showingRevive) {
             ReviveSheet(device: device, serialNumber: knownSerial, jamfName: jamfRecord?.name, restore: restore)
         }
+        // The editor closes when the Jamf record goes away (another
+        // connection, no match, a failed lookup), so Retry Lookup and Remove
+        // from List aren't left dimmed without a visible reason.
+        .onChange(of: jamfRecord == nil) { _, recordGone in
+            if recordGone { editingAssetTag = false }
+        }
         // The Device menu: the same actions, on the same conditions.
         .focusedSceneValue(\.deviceActions, menuActions)
         .alert("Remove Trust for \(device.modelDisplayName)?", isPresented: $confirmingRemoveTrust) {

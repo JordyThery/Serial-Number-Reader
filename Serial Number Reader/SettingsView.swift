@@ -65,7 +65,7 @@ struct SettingsView: View {
     /// Where to create the API account and what it needs.
     static func help(for record: AppleBusinessConnection) -> String {
         let product = record.service == .appleSchoolManager ? "Apple School Manager" : "Apple Business"
-        return "Optional: looks each device’s serial number up in \(product). The app only reads. Create an API account for this app alone, so you can revoke it on its own. In \(product), create it under your name at the bottom of the sidebar → Preferences → API, and download its private key (.pem), which is shown only once. Enter the account’s client ID and key ID, then paste the private key or import the .pem file. The private key is stored in the Keychain. Without an Apple account the app never contacts \(product)."
+        return "Optional: looks each device’s serial number up in \(product). The app only reads. Create an API account for this app alone, so you can revoke it on its own. In \(product), create it under your name at the bottom of the sidebar › Preferences › API, and download its private key (.pem), which is shown only once. Enter the account’s client ID and key ID, then paste the private key or import the .pem file. The private key is stored in the Keychain. Without an Apple account the app never contacts \(product)."
     }
 
     /// Where to create the credentials and which permissions they need.
@@ -74,11 +74,11 @@ struct SettingsView: View {
         case (.jamfPro, .usernamePassword):
             "A classic Jamf Pro user account with permission to read mobile devices, and computers to look up Macs (update permission is needed to edit asset tags). The password is stored in the Keychain."
         case (.jamfPro, _):
-            "Create an API client in Jamf Pro under Settings → System → API roles and clients. It needs the “Read Mobile Devices” privilege, “Read Computers” to look up Macs — plus “Update Mobile Devices” / “Update Computers” to edit asset tags. The client secret is stored in the Keychain."
+            "Create an API client in Jamf Pro under Settings › System › API roles and clients. It needs the “Read Mobile Devices” privilege, “Read Computers” to look up Macs — plus “Update Mobile Devices” / “Update Computers” to edit asset tags. The client secret is stored in the Keychain."
         case (.jamfPlatform, _):
             "Create an integration in Jamf Account scoped to a platform environment, in the region your Jamf Pro is hosted in. It needs the devices:read permission, plus devices:update to edit asset tags. Copy the environment ID from the integration’s details. Integrations expire after six months. The Jamf Pro web address is optional and used only for “Open in Jamf Pro” links. The client secret is stored in the Keychain."
         case (.jamfSchool, _):
-            "Find the Network ID and create an API key in Jamf School under Organization → Settings → API. The key needs read access to devices, plus write access to edit asset tags. The API key is stored in the Keychain."
+            "Find the Network ID and create an API key in Jamf School under Organization › Settings › API. The key needs read access to devices, plus write access to edit asset tags. The API key is stored in the Keychain."
         default:
             ""
         }

@@ -354,10 +354,10 @@ final class DemoSmokeUITests: JTKitUITestCase {
         XCTAssertFalse(menu.menuItems["Remove from List"].isEnabled, "A connected device can be removed from the list")
         app.typeKey(.escape, modifierFlags: [])
 
-        app.typeKey("e", modifierFlags: .command)
+        app.typeKey("e", modifierFlags: [.command, .shift])
         // The Save panel: canceled, nothing is written.
         let save = app.buttons.matching(NSPredicate(format: "label == 'Save' OR title == 'Save'")).firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 10), "⌘E didn't open the Save panel")
+        XCTAssertTrue(save.waitForExistence(timeout: 10), "⇧⌘E didn't open the Save panel")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(save.waitForNonExistence(timeout: 10), "The Save panel didn't close")
     }

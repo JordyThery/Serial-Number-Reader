@@ -202,6 +202,41 @@ struct Fixes191Tests {
         #expect(command.contains(#""$d/App.app/Contents/MacOS/"'Serial Number Reader' '--vdm' 'reboot' '--entry' '1a'"#))
         #expect(command.hasPrefix("d=$(/usr/bin/mktemp -d /private/var/tmp/SerialNumberReader.XXXXXX)"))
     }
+
+    // MARK: Smaller fixes
+
+    @Test("Only a model identifier and a build number are sent to ipsw.me")
+    func ipswLookupValues() async {
+        #expect(FirmwareSigning.isModelIdentifier("iPhone17,3"))
+        #expect(FirmwareSigning.isModelIdentifier("Mac15,12"))
+        for odd in ["iPhone17,3/../x", "iPhone17,3?type=x", "iPhone", "", "iPhone 17,3"] {
+            #expect(!FirmwareSigning.isModelIdentifier(odd))
+        }
+        #expect(FirmwareSigning.isBuildNumber("25A0042"))
+        #expect(FirmwareSigning.isBuildNumber("22G100a"))
+        for odd in ["25A/0042", "25A0042?x", "abc", "25A0042XYZ12"] {
+            #expect(!FirmwareSigning.isBuildNumber(odd))
+        }
+        // Refused before any request: not checked, nothing asked.
+        #expect(await FirmwareSigning.isSigned(productType: "iPhone17,3?x=1", build: "25A0042") == .notChecked)
+        #expect(await FirmwareSigning.isSigned(productType: "iPhone17,3", build: "../x") == .notChecked)
+        #expect(await FirmwareSigning.latestSigned(productType: "iPhone17,3/x") == nil)
+    }
+
+    @Test("Demo Mode's latest version is the one the pretend iPhone runs")
+    func demoLatestMatchesPretendIPhone() throws {
+        let sample = try #require(PretendIPhone.sample)
+        #expect(FirmwareSigning.demoLatest.version == sample.osVersion)
+        #expect(FirmwareSigning.demoLatest.build == PretendIPhone.build)
+    }
+
+    @Test("A port controller that can't be read gets the port's own wording, not “no connection”")
+    func helperPortFailureWording() {
+        for line in ["IOCreatePlugInInterfaceForService failed.", "QueryInterface failed.", "Reading the USB-C port failed."] {
+            #expect(USBErrorText.plain(DeviceActionController.helperMessage("0:214: execution error: \(line) (3)"))
+                    == USBErrorText.portNoResponse)
+        }
+    }
 }
 
 /// Counts calls from any thread.
