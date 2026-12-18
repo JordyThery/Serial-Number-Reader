@@ -101,7 +101,7 @@ struct UsbmuxTests {
     @Test("Messages are sentences with curly apostrophes")
     func messages() {
         #expect(Usbmux.Failure.deviceNotFound.localizedDescription
-                == "The device isn’t visible to usbmuxd. Check that it’s connected and has been unlocked once since it started.")
+                == "macOS doesn’t list this device yet. Check that it’s connected and has been unlocked once since it started, then try again.")
         #expect(Usbmux.Failure.socketError("connection refused").localizedDescription
                 == "Couldn’t reach usbmuxd: connection refused.")
     }

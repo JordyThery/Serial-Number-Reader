@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.9.1 — 2026-12-18
+
+### Changed
+
+- Restore and Revive start only while the device is still connected in
+  Recovery or DFU mode. If it was unplugged or left that mode while the
+  Restore or Revive window was open, the window says so (VoiceOver reads it
+  out) and the button is dimmed.
+- Serial Number Reader uses Apple Configurator only when it is Apple’s own,
+  signed copy.
+- Restart and Enter DFU: after you enter the administrator password, the app
+  checks its own copy once more before it runs with administrator rights.
+- **File › Export Session…** is now ⇧⌘E, so ⌘E stays available for Use
+  Selection for Find.
+- The activity log’s empty state and the About window mention Apple Business
+  and Apple School Manager lookups, restores and revives.
+
+### Fixed
+
+- When the Mac’s USB-C port controller can’t be read, Restart and Enter DFU
+  now say so, instead of asking you to reconnect the cable.
+- The asset tag editor closes when the Jamf record is no longer shown (after
+  switching connections, for example), so Retry Lookup and Remove from List
+  are available again.
+- Choosing another IPSW in the Restore window clears the previous file’s
+  check at once.
+- Only a model identifier and a build number are ever sent to ipsw.me.
+- Clearer wording when Enter Recovery can’t find the device, and in the
+  Restore window about re-enrollment through Automated Device Enrollment.
+- In Demo Mode, the pretend iPhone’s Restore window offers the version it
+  already runs.
+
 ## 1.9.0 — 2026-12-14
 
 ### New

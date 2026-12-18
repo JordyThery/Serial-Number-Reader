@@ -221,9 +221,13 @@ struct RunningMacTests {
     func modeRefusals() {
         typealias Action = DeviceActionController.Action
         for mode in [DeviceMode.normal, .recovery, .dfu] {
-            for action in [Action.reboot, .dfu, .enterRecovery, .bootNormal, .removeTrust] {
+            for action in [Action.reboot, .dfu] {
                 #expect(DeviceActionController.modeRefusal(action, mode: mode) == nil)
             }
+            // Exactly as the buttons offer them.
+            #expect((DeviceActionController.modeRefusal(.enterRecovery, mode: mode) == nil) == (mode == .normal))
+            #expect((DeviceActionController.modeRefusal(.removeTrust, mode: mode) == nil) == (mode == .normal))
+            #expect((DeviceActionController.modeRefusal(.bootNormal, mode: mode) == nil) == (mode == .recovery))
         }
         #expect(DeviceActionController.modeRefusal(.reboot, mode: .running) == nil)
         #expect(DeviceActionController.modeRefusal(.dfu, mode: .running) == nil)

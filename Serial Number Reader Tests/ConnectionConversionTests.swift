@@ -36,7 +36,7 @@ final class ConnectionConversionTests {
         defaults.set("admin", forKey: OldKey.username)
         defaults.set("us", forKey: OldKey.platformRegion)
         defaults.set(" platform-client ", forKey: OldKey.platformClientID)
-        defaults.set("E77C1408-10C8-4007-B177-ABC9157FBCAA", forKey: OldKey.platformEnvironmentID)
+        defaults.set("00000000-0000-0000-0000-0000000000A1", forKey: OldKey.platformEnvironmentID)
         defaults.set("https://yourschool.jamfcloud.com", forKey: OldKey.schoolURL)
         defaults.set("012345", forKey: OldKey.schoolNetworkID)
         secrets.setSecret("pro-secret", for: "clientSecret")
@@ -90,7 +90,7 @@ final class ConnectionConversionTests {
         let platform = try #require(store.record(id: Method.platform.connectionID))
         #expect(platform == JamfConnection(id: platform.id, name: "Jamf Platform API", service: .jamfPlatform,
                                            signIn: .apiClient, region: .us,
-                                           environmentID: "E77C1408-10C8-4007-B177-ABC9157FBCAA",
+                                           environmentID: "00000000-0000-0000-0000-0000000000A1",
                                            jamfProWebURL: "https://yourorg.jamfcloud.com",
                                            clientID: "platform-client"))
         #expect((try store.readSecret(for: platform.connection)) == "platform-secret")
@@ -351,7 +351,7 @@ final class ConnectionConversionTests {
         #expect(platform.webBaseURL?.absoluteString == "https://yourorg.jamfcloud.com")
         #expect(platform.credentials == .platform(region: .us, clientID: "platform-client",
                                                    clientSecret: "platform-secret",
-                                                   environmentID: "E77C1408-10C8-4007-B177-ABC9157FBCAA"))
+                                                   environmentID: "00000000-0000-0000-0000-0000000000A1"))
         #expect(try configuration(.basic).credentials == .basic(username: "admin", password: "password"))
         #expect(try configuration(.clientCredentials).connection?.jamfBaseURL?.absoluteString
                 == "https://yourorg.jamfcloud.com")

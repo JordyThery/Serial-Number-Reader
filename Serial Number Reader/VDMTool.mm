@@ -282,11 +282,17 @@ NSString *const VDMToolPortNotConnected =
         }
 
         // The last check on that port: the controller itself reports a connection.
+        // A port controller that can't be opened or read is a different
+        // problem from "no connection": its own message is the last line
+        // (the app shows that one) and the exit code is 3, as for the other
+        // port failures. Exit 2 only when the register was read and says so.
         bool connected = false;
         try {
             connected = IsConnected(service, rid);
         } catch (const Failure &f) {
-            fprintf(stderr, "Port RID %d: %s\n", rid, f.message.c_str());
+            IOObjectRelease(service);
+            fprintf(stderr, "%s\n", f.message.c_str());
+            return 3;
         }
         if (!connected) {
             IOObjectRelease(service);

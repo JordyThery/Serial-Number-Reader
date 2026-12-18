@@ -59,6 +59,8 @@ extension DeviceActionController {
 
 extension RestoreController {
     static var preview: RestoreController {
-        RestoreController(demo: PreviewSupport.usb, run: { NoUSBHardware().runConfigurator($0, ecid: $1) })
+        RestoreController(demo: PreviewSupport.usb,
+                          deviceMode: { RestoreController.connectedMode(ofECID: $0, among: PreviewSupport.usb.devices) },
+                          run: { NoUSBHardware().runConfigurator($0, ecid: $1) })
     }
 }

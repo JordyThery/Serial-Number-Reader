@@ -252,12 +252,26 @@ final class DeviceActionController {
     /// The message when another action than Restart or Enter DFU is asked for a running Mac.
     nonisolated static let runningMacPowerOnly = "A running Mac can only be restarted or put into DFU mode from here."
 
-    /// Why `action` isn't allowed in `mode`, or nil when it is.
+    /// Enter Recovery or Remove Trust asked for a device that isn't booted.
+    nonisolated static func onlyStartedUp(_ action: Action) -> String {
+        let name = if case .removeTrust = action { "Remove Trust" } else { "Enter Recovery" }
+        return "\(name) works only for an iPhone or iPad that has started up normally."
+    }
+    /// Boot to Normal asked for a device that isn't in Recovery mode.
+    nonisolated static let onlyInRecovery = "Boot to Normal works only for a device in Recovery mode."
+
+    /// Why `action` isn't allowed in `mode`, or nil when it is. As exact as
+    /// the buttons (`DeviceActionAvailability.Offers`): Enter Recovery and
+    /// Remove Trust only in Normal mode, Boot to Normal only in Recovery.
     nonisolated static func modeRefusal(_ action: Action, mode: DeviceMode) -> String? {
         let power = action == .reboot || action == .dfu
         if power { return mode.offersPowerActions ? nil : noUSBActions }
-        if mode.offersOtherUSBActions { return nil }
-        return mode == .running ? runningMacPowerOnly : noUSBActions
+        guard mode.offersOtherUSBActions else { return mode == .running ? runningMacPowerOnly : noUSBActions }
+        switch action {
+        case .enterRecovery, .removeTrust: return mode == .normal ? nil : onlyStartedUp(action)
+        case .bootNormal: return mode == .recovery ? nil : onlyInRecovery
+        case .reboot, .dfu: return nil
+        }
     }
 
     /// Where an action for `device` goes: the pretend iPhone while demo mode
@@ -629,7 +643,11 @@ final class DeviceActionController {
     /// Uses `osascript … with administrator privileges` to run our own binary
     /// as root with `--vdm <action> --entry <hex>`. A single OS password
     /// prompt authorizes it. Before the prompt, the executable on disk must
-    /// be the signed app that is running: a swapped binary is never run as root.
+    /// be the signed app that is running. After the password, as root, the
+    /// app is copied into a new folder only root can open, the copy is
+    /// checked against the running app's own code requirement, and only the
+    /// copy runs (`rootShellCommand`): a binary swapped while the password
+    /// dialog was open is never run as root.
     private nonisolated static func executeViaAppleScript(_ arguments: [String]) -> RunResult {
         // Second safeguard behind LiveUSBHardware: no administrator prompt, no VDM under tests.
         if let refusal = USBGuard.shared.refusal(for: "administrator prompt for \(arguments.prefix(2).joined(separator: " "))") {
@@ -641,8 +659,10 @@ final class DeviceActionController {
         if let refusal = signatureRefusal(executable: executablePath, bundle: Bundle.main.bundleURL) {
             return .failure(refusal)
         }
-        // Quote for the embedded shell command inside the AppleScript string.
-        let shellCommand = ([executablePath] + arguments).map(shellQuoted).joined(separator: " ")
+        guard let requirement = ownRequirementText() else { return .failure(unverifiedApp) }
+        let shellCommand = rootShellCommand(bundle: Bundle.main.bundleURL.path,
+                                            executableName: URL(fileURLWithPath: executablePath).lastPathComponent,
+                                            requirement: requirement, arguments: arguments)
         // Without a prompt the system asks on behalf of "osascript" and says
         // nothing about why. A constant sentence: nothing from outside goes in.
         let prompt = parsed.action == "dfu"
@@ -685,6 +705,53 @@ final class DeviceActionController {
         return lines.last ?? ""
     }
 
+    /// The root side's exit code when the copy of the app didn't pass the
+    /// check: nothing ran and nothing was sent.
+    nonisolated static let copyRefusedExitCode: Int32 = 7
+    /// Said when the root side refused the copy of the app.
+    nonisolated static let copyUnverified =
+        "Serial Number Reader couldn’t verify its own app after the administrator password, so nothing was sent. Reinstall the app and try again."
+
+    /// The shell command that runs as root, after the password. It copies the
+    /// app into a new folder in /private/var/tmp that only root can open
+    /// (`mktemp -d`: mode 0700), checks the copy with `codesign --strict
+    /// --deep` against `requirement` (the running app's own designated
+    /// requirement), and runs only the copy's executable with `arguments`;
+    /// the folder is removed afterwards. Nobody but root can change the copy
+    /// between the check and the run. Anything that fails exits
+    /// `copyRefusedExitCode` with `copyUnverified`, before the helper runs.
+    nonisolated static func rootShellCommand(bundle: String, executableName: String, requirement: String,
+                                             arguments: [String]) -> String {
+        let refuse = "{ echo \(shellQuoted(copyUnverified)) >&2; exit \(copyRefusedExitCode); }"
+        let copy = "\"$d/App.app\""
+        let executable = "\"$d/App.app/Contents/MacOS/\"" + shellQuoted(executableName)
+        return [
+            "d=$(/usr/bin/mktemp -d /private/var/tmp/SerialNumberReader.XXXXXX) || \(refuse)",
+            "if /usr/bin/ditto --noextattr --noqtn --noacl \(shellQuoted(bundle)) \(copy)"
+                + " && /usr/bin/codesign --verify --strict --deep -R \(shellQuoted("=" + requirement)) \(copy) 2>/dev/null"
+                + " && [ -f \(executable) ] && [ ! -L \(executable) ]; then "
+                + ([executable] + arguments.map(shellQuoted)).joined(separator: " ") + "; s=$?;"
+                + " else echo \(shellQuoted(copyUnverified)) >&2; s=\(copyRefusedExitCode); fi",
+            "/bin/rm -rf \"$d\"",
+            "exit $s",
+        ].joined(separator: "; ")
+    }
+
+    /// The running app's designated requirement as text, for the root side's
+    /// check of its copy; nil when it can't be read.
+    nonisolated static func ownRequirementText() -> String? {
+        var running: SecCode?
+        var runningStatic: SecStaticCode?
+        var requirement: SecRequirement?
+        var text: CFString?
+        guard SecCodeCopySelf([], &running) == errSecSuccess, let running,
+              SecCodeCopyStaticCode(running, [], &runningStatic) == errSecSuccess, let runningStatic,
+              SecCodeCopyDesignatedRequirement(runningStatic, [], &requirement) == errSecSuccess, let requirement,
+              SecRequirementCopyString(requirement, [], &text) == errSecSuccess, let text
+        else { return nil }
+        return text as String
+    }
+
     nonisolated static let unverifiedApp =
         "Serial Number Reader couldn’t verify its own app on disk, so it won’t ask for an administrator password. Reinstall the app and try again."
 
@@ -712,7 +779,7 @@ final class DeviceActionController {
         return nil
     }
 
-    private nonisolated static func shellQuoted(_ path: String) -> String {
+    nonisolated static func shellQuoted(_ path: String) -> String {
         "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 

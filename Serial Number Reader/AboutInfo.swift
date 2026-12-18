@@ -7,7 +7,7 @@ extension AboutConfiguration {
         appName: "Serial Number Reader",
         copyright: AboutCopyright(year: "2026", holder: "Jordy Thery"),
         author: "Created by Jordy Thery",
-        summary: "Identifies connected iPhones, iPads and Macs by serial number, including devices that won’t boot, and looks them up in Jamf Pro or Jamf School.",
+        summary: "Identifies connected iPhones, iPads and Macs by serial number, including devices that won’t boot, and looks them up in Jamf Pro or Jamf School, and optionally in Apple Business or Apple School Manager.",
         links: [
             AboutLink("github.com/JordyThery/Serial-Number-Reader", address: "https://github.com/JordyThery/Serial-Number-Reader"),
         ].compactMap { $0 },

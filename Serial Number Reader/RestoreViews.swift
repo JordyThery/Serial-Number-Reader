@@ -62,9 +62,15 @@ struct RestoreSheet: View {
                 .padding(6)
             }
 
+            if let modeRefusal = device.restoreModeRefusal {
+                TintedLabel(modeRefusal, systemImage: "xmark.octagon.fill", tint: .red)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 WarningLabel("All content and settings on the device are erased.")
-                Text("Activation Lock stays in place. Devices enrolled through Automated Device Enrollment re-enroll in Jamf during setup. The first restore of a version downloads several GB. Keep the device connected and Serial Number Reader open until it finishes.")
+                Text("Activation Lock stays in place. Devices enrolled through Automated Device Enrollment re-enroll in their device management service during setup. The first restore of a version downloads several GB. Keep the device connected and Serial Number Reader open until it finishes.")
                     .foregroundStyle(.secondary)
             }
             .font(.callout)
@@ -83,12 +89,19 @@ struct RestoreSheet: View {
             }
         }
         .padding(20)
+        .announcesRestoreModeRefusal(device.restoreModeRefusal)
         // Resizable: wider for a long IPSW name, taller for larger text.
         .frame(minWidth: 460, idealWidth: 500, maxWidth: 900, maxHeight: .infinity, alignment: .topLeading)
         .background(ResizableSheetWindow())
         // Attached to the sheet, so the app's other windows stay usable.
         .fileImporter(isPresented: $choosingIPSW, allowedContentTypes: [UTType(filenameExtension: "ipsw") ?? .data]) { result in
             guard case .success(let url) = result else { return }
+            // The previous file's result goes at once, with the new file:
+            // the button never sees the new file with the old check.
+            ipswInfo = nil
+            ipswError = nil
+            ipswSigned = nil
+            checkingIPSW = true
             ipswURL = url
             Task { await checkIPSW(url) }
         }
@@ -144,7 +157,9 @@ struct RestoreSheet: View {
     }
 
     private var canRestore: Bool {
-        guard device.configuratorECID != nil, !restore.isRunning else { return false }
+        // Only while the device is still connected in Recovery or DFU mode;
+        // the controller checks again when the restore starts.
+        guard device.configuratorECID != nil, !restore.isRunning, device.restoreModeRefusal == nil else { return false }
         switch source {
         case .latest:
             return true
@@ -232,6 +247,12 @@ struct ReviveSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if let modeRefusal = device.restoreModeRefusal {
+                TintedLabel(modeRefusal, systemImage: "xmark.octagon.fill", tint: .red)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             // the buttons stay at the bottom when the sheet is made taller
             Spacer(minLength: 0)
             HStack {
@@ -252,10 +273,13 @@ struct ReviveSheet: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(device.configuratorECID == nil || restore.isRunning)
+                // Only while the device is still connected in Recovery or
+                // DFU mode; the controller checks again when the revive starts.
+                .disabled(device.configuratorECID == nil || restore.isRunning || device.restoreModeRefusal != nil)
             }
         }
         .padding(20)
+        .announcesRestoreModeRefusal(device.restoreModeRefusal)
         // Resizable, as the Restore sheet.
         .frame(minWidth: 420, idealWidth: 460, maxWidth: 900, maxHeight: .infinity, alignment: .topLeading)
         .background(ResizableSheetWindow())
@@ -263,7 +287,25 @@ struct ReviveSheet: View {
     }
 }
 
+extension USBDevice {
+    /// Why the Restore or Revive sheet can't go ahead for this row: it was
+    /// unplugged or left Recovery or DFU mode (a device that changes mode
+    /// gets a new row; the old one is marked disconnected). Nil when it can.
+    var restoreModeRefusal: String? {
+        RestoreController.modeRefusal(isConnected ? mode : nil)
+    }
+}
+
 private extension View {
+    /// VoiceOver hears the red line when it appears while the sheet is open
+    /// (the device was unplugged or left Recovery or DFU mode), as people
+    /// who see the screen see it and the dimmed button.
+    func announcesRestoreModeRefusal(_ refusal: String?) -> some View {
+        onChange(of: refusal) { _, new in
+            if let new { AccessibilityNotification.Announcement(new).post() }
+        }
+    }
+
     /// Says why a Restore or Revive didn't start; the sheet stays open.
     func restoreRefusalAlert(_ refusal: Binding<String?>) -> some View {
         alert("Couldn’t Start", isPresented: Binding(get: { refusal.wrappedValue != nil },

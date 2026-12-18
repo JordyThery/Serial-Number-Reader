@@ -115,6 +115,10 @@ struct DemoUSBTests {
             #expect(restore.start(.restore(ipsw: nil), ecid: ecid, deviceName: "iPhone") == nil)
             #expect(restore.start(.revive, ecid: ecid, deviceName: "iPhone") == nil)
         }
+        // An action the device's mode allows is refused for Demo Mode (the
+        // others above already for their mode).
+        actions.restart(device: realIPhone)
+        #expect(actions.runningAction == nil)
         #expect(actions.lastError?.contains("Demo Mode is on") == true)
 
         // Every action on the pretend iPhone is simulated, start to finish.

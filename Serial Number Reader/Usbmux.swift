@@ -69,7 +69,7 @@ nonisolated enum Usbmux {
         var errorDescription: String? {
             switch self {
             case .socketError(let detail): "Couldn’t reach usbmuxd: \(detail)."
-            case .deviceNotFound: "The device isn’t visible to usbmuxd. Check that it’s connected and has been unlocked once since it started."
+            case .deviceNotFound: "macOS doesn’t list this device yet. Check that it’s connected and has been unlocked once since it started, then try again."
             case .protocolError(let detail): "The device sent an unexpected reply (\(detail))."
             case .lockdownError(let detail): "The device refused the request (\(detail))."
             case .tlsError(let detail): "The trusted connection failed: \(detail)."
