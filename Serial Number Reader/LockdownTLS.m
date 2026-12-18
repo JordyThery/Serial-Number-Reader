@@ -2,7 +2,6 @@
 
 #import <Security/Security.h>
 #import <Security/SecureTransport.h>
-#include <dlfcn.h>
 #include <errno.h>
 #include <unistd.h>
 
@@ -93,11 +92,6 @@ static OSStatus TLSWrite(SSLConnectionRef connection, const void *data, size_t *
     return noErr;
 }
 
-/// Builds an identity from an in-memory certificate and key without adding
-/// them to a keychain. SecIdentityCreate is exported by Security.framework but
-/// not declared publicly, hence the lookup.
-typedef SecIdentityRef (*SecIdentityCreateFunction)(CFAllocatorRef, SecCertificateRef, SecKeyRef);
-
 @implementation LockdownTLS {
     int _fd;
     SSLContextRef _context;
@@ -185,9 +179,9 @@ static NSData *PeerCertificateDER(SSLContextRef context) {
         return nil;
     }
 
-    SecIdentityCreateFunction createIdentity =
-        (SecIdentityCreateFunction)dlsym(RTLD_DEFAULT, "SecIdentityCreate");
-    SecIdentityRef identity = createIdentity ? createIdentity(NULL, certificate, key) : NULL;
+    // An identity from the in-memory certificate and key, without adding them
+    // to a keychain (SecIdentityCreate, public in Security/SecIdentity.h).
+    SecIdentityRef identity = SecIdentityCreate(NULL, certificate, key);
     CFRelease(certificate);
     CFRelease(key);
     if (!identity) {
