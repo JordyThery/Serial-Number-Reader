@@ -149,7 +149,7 @@ final class RestoreController {
         "The device is no longer connected. Connect it again in Recovery or DFU mode, then try again."
     /// The device is connected, but no longer in Recovery or DFU mode.
     nonisolated static let notInRecoveryOrDFU =
-        "The device is no longer in Recovery or DFU mode. Restore and Revive work only in those modes. Put the device in Recovery or DFU mode again, then try again."
+        "The device is no longer in Recovery or DFU mode. Restore and Revive work only in those modes. Put it back in Recovery or DFU mode, then try again."
 
     /// Why a Restore or Revive can't start for a device in `mode` (nil: not
     /// connected), or nil when it can.

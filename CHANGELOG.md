@@ -6,8 +6,8 @@
 
 - Restore and Revive start only while the device is still connected in
   Recovery or DFU mode. If it was unplugged or left that mode while the
-  Restore or Revive window was open, the window says so and the button is
-  dimmed.
+  Restore or Revive window was open, the window says so (VoiceOver reads it
+  out) and the button is dimmed.
 - Serial Number Reader uses Apple Configurator only when it is Apple’s own,
   signed copy.
 - Restart and Enter DFU: after you enter the administrator password, the app

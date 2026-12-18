@@ -89,6 +89,7 @@ struct RestoreSheet: View {
             }
         }
         .padding(20)
+        .announcesRestoreModeRefusal(device.restoreModeRefusal)
         // Resizable: wider for a long IPSW name, taller for larger text.
         .frame(minWidth: 460, idealWidth: 500, maxWidth: 900, maxHeight: .infinity, alignment: .topLeading)
         .background(ResizableSheetWindow())
@@ -278,6 +279,7 @@ struct ReviveSheet: View {
             }
         }
         .padding(20)
+        .announcesRestoreModeRefusal(device.restoreModeRefusal)
         // Resizable, as the Restore sheet.
         .frame(minWidth: 420, idealWidth: 460, maxWidth: 900, maxHeight: .infinity, alignment: .topLeading)
         .background(ResizableSheetWindow())
@@ -295,6 +297,15 @@ extension USBDevice {
 }
 
 private extension View {
+    /// VoiceOver hears the red line when it appears while the sheet is open
+    /// (the device was unplugged or left Recovery or DFU mode), as people
+    /// who see the screen see it and the dimmed button.
+    func announcesRestoreModeRefusal(_ refusal: String?) -> some View {
+        onChange(of: refusal) { _, new in
+            if let new { AccessibilityNotification.Announcement(new).post() }
+        }
+    }
+
     /// Says why a Restore or Revive didn't start; the sheet stays open.
     func restoreRefusalAlert(_ refusal: Binding<String?>) -> some View {
         alert("Couldn’t Start", isPresented: Binding(get: { refusal.wrappedValue != nil },
