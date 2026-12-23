@@ -214,6 +214,36 @@ f/LVy3SN9PcrMwO+
                                             rootCertificatePEM: Self.rootPEM))
     }
 
+    @Test("The client identity needs the pairing's own key: a key that isn't the certificate's is refused before any TLS")
+    func identityNeedsMatchingKey() throws {
+        // A fresh key that doesn't belong to the certificate: SecIdentityCreate
+        // (public, Security/SecIdentity.h) builds no identity from it.
+        let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048]
+        let key = try #require(SecKeyCreateRandomKey(attributes as CFDictionary, nil))
+        let pkcs1 = try #require(SecKeyCopyExternalRepresentation(key, nil) as Data?)
+        let keyPEM = Self.pem("PRIVATE KEY", Self.pkcs8(wrapping: pkcs1))
+
+        // A local socket pair whose other end is already closed: no device,
+        // and nothing could be sent if it got that far (no SIGPIPE).
+        var fds: [Int32] = [-1, -1]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        defer { close(fds[0]) }
+        var noSigPipe: Int32 = 1
+        setsockopt(fds[0], SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        close(fds[1])
+
+        do {
+            _ = try LockdownTLS(socket: fds[0], certificatePEM: Self.devicePEM, privateKeyPEM: keyPEM,
+                                deviceCertificatePEM: Self.devicePEM, rootCertificatePEM: nil)
+            Issue.record("A key that isn't the certificate's must not give an identity")
+        } catch {
+            // The certificate and the key were read; the identity was refused.
+            let text = error.localizedDescription
+            #expect(text.contains("signing identity"), "\(text)")
+            #expect(!text.contains("handshake"), "\(text)")
+        }
+    }
+
     // MARK: Helpers
 
     private static func pem(_ label: String, _ der: Data) -> Data {
