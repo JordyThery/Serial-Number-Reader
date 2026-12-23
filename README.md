@@ -90,7 +90,7 @@ This is optional; without an Apple account the app never contacts Apple Business
 **Create the API account.**
 
 1. Sign in to [Apple Business](https://business.apple.com) or [Apple School Manager](https://school.apple.com) and open the **API** section of the preferences (your name at the bottom of the sidebar › Preferences › API).
-2. The app only reads. Create an API account for this app alone, so you can revoke it on its own; its role is under [Permissions](#permissions).
+2. The app only reads. Create an API account for this app alone, so you can revoke it on its own. In Apple Business, give it a role that includes the permission named under [Permissions](#permissions), for example Device Enrollment Manager; Apple School Manager asks for no role.
 3. Download the **private key** (a `.pem` file) when it is shown — Apple shows it only once — and note the **Client ID** and **Key ID**.
 
 **Configure the app.** Open **Settings › Connections**, add a connection with **+** and choose **Apple Business** or **Apple School Manager**. Enter the Client ID and Key ID, paste the private key or import the `.pem` file, then click **Test Connection**. The first Apple account you save is the one in use; with several, choose it with the toolbar picker, the **Connection** menu or **Use This Account**. Select a device in the sidebar: its Apple section appears below the Jamf section once the serial number is known. The app signs in with OAuth 2.0 client credentials and a short-lived ES256 client assertion, and keeps the access token until shortly before it expires. Apple allows about 20 requests a minute per organization; the app stays under that and waits when asked to.
@@ -155,7 +155,7 @@ Serial Number Reader only needs to read devices, plus one update permission to e
 
 | Permission | Needed for | Endpoint |
 |---|---|---|
-| View device management services, manage default platform assignment, and add devices with Apple Configurator (Apple Business role) | **Required.** Test Connection and looking up a device, its device management service and AppleCare coverage | `GET v1/mdmServers`, `GET v1/orgDevices/…` |
+| View device management services, manage default platform assignment, and add devices with Apple Configurator (a permission of the account’s role in Apple Business) | **Required.** Test Connection and looking up a device, its device management service and AppleCare coverage | `GET v1/mdmServers`, `GET v1/orgDevices/…` |
 | API account (Apple School Manager asks for no role) | **Required.** The same reads in Apple School Manager | `GET v1/mdmServers`, `GET v1/orgDevices/…` |
 
 ## Credits
