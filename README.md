@@ -111,31 +111,11 @@ Besides Jamf Pro or Jamf School, the app contacts Apple Business and Apple Schoo
 
 ## Building from source
 
-Open `Serial Number Reader.xcodeproj` in Xcode 27 or later (the project uses Xcode 27’s project format and the macOS 27 SDK; the app itself runs on macOS 14 or later) and build the **Serial Number Reader** scheme. The app’s only package dependency is [JTKit](https://github.com/JordyThery/JTKit), the shared package of these apps (version pinned in `Package.resolved`); resolving it also downloads Microsoft’s MSAL, which JTKit uses for Intune sign-in and which this app doesn’t link or ship. Unit tests (Swift Testing) cover the USB descriptor parser, UDID and ECID handling, Configurator output parsing, IPSW checks, usbmuxd and lockdown framing, the pairing checks of the trusted connection, the safeguards of the power actions, the USB-C port chain and the root helper’s checks on made-up registry data, waiting for the same device to come back after an action, connection conversion, the Jamf networking (on a fake server), the Apple Business and Apple School Manager lookup (sign-in request and signature, token caching, read-only requests, results and errors on a fake server, accounts saved apart from the Jamf connections), the CSV export, the device list, the activity log entries, Demo Mode, the guard that keeps tests away from real USB devices and saved connections, and the acknowledgement. A UI smoke test runs the app in Demo Mode, including the Apple section of the pretend iPhone.
+Open `Serial Number Reader.xcodeproj` in Xcode 27 or later (the project uses Xcode 27’s project format and the macOS 27 SDK; the app itself runs on macOS 14 or later) and build the **Serial Number Reader** scheme. The app’s only package dependency is [JTKit](https://github.com/JordyThery/JTKit), the shared package of these apps (version pinned in `Package.resolved`); resolving it also downloads Microsoft’s MSAL, which JTKit uses for Intune sign-in and which this app doesn’t link or ship. Unit tests (Swift Testing) run with ⌘U; they never touch a real device or a saved connection. A UI smoke test runs the app in Demo Mode, including the Apple section of the pretend iPhone.
 
 The app runs outside the App Sandbox: it needs direct IOKit access for USB enumeration, and the USB-C power actions use the private `AppleHPM` port-controller interface, which requires root (the app re-launches itself with administrator privileges for those actions only).
 
-## Architecture
-
-- `USBDeviceMonitor` — wraps IOKit USB arrival/removal notifications and publishes an observable device list; the UI consumes only this.
-- `DescriptorParser` — pure, unit-tested parsing of the Recovery/DFU USB serial descriptor and UDID normalization.
-- `ModelDatabase` — loads the bundled CPID/BDID model map.
-- `USBHardware` / `DemoUSB` — the one doorway to real devices (lockdown, iBoot, the power actions, `cfgutil`), and Demo Mode’s pretend iPhone, which never reaches it.
-- `JamfClient` / `JamfStore` — the app’s Jamf lookups and asset-tag updates on JTKit’s Jamf Pro (direct or through the Platform API gateway) and Jamf School clients, and their UI-facing state.
-- `AppleBusinessStore` / `AppleBusinessConnection` — the optional Apple Business and Apple School Manager lookup on JTKit’s Apple Business client (`ABM.Client`: OAuth with a signed client assertion, token caching, rate limit), its UI-facing state per serial number, and the saved API accounts. `AppleBusinessText` words the values for the detail view and the CSV export, and `AppleActivityRelay` moves the Apple client’s requests into the activity log with order numbers and reseller IDs marked for masking.
-- `AppConnections` / `JamfConnection` / `LegacySettingsConversion` — the saved Jamf connections and Apple accounts as one list for JTKit’s Settings › Connections (each kind kept in its own setting and Keychain service), and the one-time conversion of older settings.
-- `Usbmux` / `LockdownTLS` — minimal usbmuxd/lockdown client: unpaired device details, and Enter Recovery — unpaired, or over a trusted (paired) TLS session where iOS requires it.
-- `Configurator` / `RestoreController` — runs Apple Configurator’s `cfgutil` to identify devices, Restore, Revive and remove trust, and tracks a running Restore or Revive.
-- `SessionExport` — CSV export and serial list built from the session’s device list.
-- `VDMTool` / `DeviceActionController` — USB-PD vendor-defined-message power actions via `AppleHPM`, and the other device actions.
-- `USBCPort` / `PrivilegedVDM` — finds the selected device’s own USB-C port (read without privileges), and the root side that checks its arguments and the port again before sending.
-- `DeviceReturn` / `DeviceReturnBanner` — waits for the same device (by ECID) after Restart, Enter DFU and Restore, and the bar above the device details that shows each wait and its result.
-- `RecoveryCommands` — Boot to Normal from Recovery mode (iBoot commands).
-- `AppDemo` — the Demo Mode switch.
-- `UnderTest` — the guard that refuses every USB action and saved-connection request under tests.
-- `BlockingWork` — runs blocking USB work and child processes off the main thread.
-- `AboutInfo` — the About window and the acknowledgement.
-- `PreviewSupport` — Xcode previews in Demo Mode, without a device or a saved connection.
+The code is described under Architecture in [CLAUDE.md](CLAUDE.md#architecture).
 
 ## Permissions
 
