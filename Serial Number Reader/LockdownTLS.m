@@ -203,18 +203,27 @@ static NSData *PeerCertificateDER(SSLContextRef context) {
         return nil;
     }
 
+    // A handshake counts only once the device's certificate was checked: one
+    // that ends without stopping for the check is refused, not trusted.
+    BOOL peerChecked = NO;
     do {
         status = SSLHandshake(_context);
-        if (status == errSSLServerAuthCompleted
-            && ![LockdownTLS peerCertificate:PeerCertificateDER(_context) ?: [NSData data]
-                 matchesDeviceCertificatePEM:deviceCertificatePEM
-                          rootCertificatePEM:rootCertificatePEM]) {
-            if (error) *error = TLSError(@"The device’s certificate doesn’t match this Mac’s pairing record", errSSLXCertChainInvalid);
-            return nil;
+        if (status == errSSLServerAuthCompleted) {
+            if (![LockdownTLS peerCertificate:PeerCertificateDER(_context) ?: [NSData data]
+                  matchesDeviceCertificatePEM:deviceCertificatePEM
+                           rootCertificatePEM:rootCertificatePEM]) {
+                if (error) *error = TLSError(@"The device’s certificate doesn’t match this Mac’s pairing record", errSSLXCertChainInvalid);
+                return nil;
+            }
+            peerChecked = YES;
         }
     } while (status == errSSLServerAuthCompleted);
     if (status != noErr) {
         if (error) *error = TLSError(@"The TLS handshake with the device failed", status);
+        return nil;
+    }
+    if (!peerChecked) {
+        if (error) *error = TLSError(@"The device’s certificate doesn’t match this Mac’s pairing record", errSSLXCertChainInvalid);
         return nil;
     }
     return self;
