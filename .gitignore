@@ -27,3 +27,11 @@ DerivedData/
 Serial-Number-Reader-*.zip
 *.xcresult
 hig-review/
+
+# Keys and local settings (never commit): Apple API keys, certificates, .env
+*.p8
+*.pem
+.env
+*.xcarchive
+*.profraw
+/*.png
