@@ -282,8 +282,17 @@ struct TestDevices {
         return "list: \(describe(first)), deviceType \(first?["deviceType"]?.stringValue ?? "none"), general \(describe(first?["general"]))"
     }
 
+    /// Deletes one of this run's test records. JTKit 2.0.0 asks for an
+    /// approval for one record, tied to this client's connection, and refuses
+    /// a record delete under tests unless allowed: this runs only on the live
+    /// check's guarded network, which lets through deletes of objects this run
+    /// created (or swept up by their test name) and nothing else.
     func delete(id: String) async throws {
-        try await client.deleteMobileDevice(id: id)
+        let approval = try MDMCommand.Confirmation(
+            action: MDMCommand.ConfirmedAction.deleteJamfProRecords.title, subject: nil, count: 1, message: "",
+            irreversible: false, connectionName: nil, isDestructive: true)
+            .confirming(.deleteJamfProRecords, destination: client.commandDestination).approve()
+        try await client.deleteMobileDevice(id: id, approval: approval, underTests: .allowed)
     }
 
     func delete(resource: String, id: String) async throws {

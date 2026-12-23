@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A server address that includes a username or password is no longer accepted; enter the credentials in their own fields.
+- The bug report masks more identifiers and secrets, such as serial numbers in search filters.
+
 ## 1.9.1 — 2026-12-18
 
 - Restore and Revive start only while the device is still connected in Recovery or DFU mode.
