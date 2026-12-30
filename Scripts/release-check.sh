@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Serial Number Reader's release check. Claude asks Jordy first; once he
-# says go, it runs unattended with nohup; the report lands in
+# Serial Number Reader's release check. It can run unattended with nohup (when:
+# ~/Developer/_rules/live-checks.md); the report lands in
 # ~/Library/Application Support/JTKit Release Check/runs/.
 #   Scripts/release-check.sh [--local-jtkit] [--tenants] [--include-production] [--stop-before-live]
 #   Scripts/release-check.sh --local-jtkit --fault break-build|fail-live-step|interrupt-live|usb-attempt
